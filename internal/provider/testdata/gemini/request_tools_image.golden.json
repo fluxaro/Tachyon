@@ -1,0 +1,78 @@
+{
+  "systemInstruction": {
+    "parts": [
+      {
+        "text": "be concise"
+      }
+    ]
+  },
+  "contents": [
+    {
+      "role": "user",
+      "parts": [
+        {
+          "text": "look"
+        },
+        {
+          "inlineData": {
+            "mimeType": "image/png",
+            "data": "AQID"
+          }
+        }
+      ]
+    },
+    {
+      "role": "model",
+      "parts": [
+        {
+          "functionCall": {
+            "name": "get_weather",
+            "args": {
+              "city": "Paris"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "parts": [
+        {
+          "functionResponse": {
+            "name": "get_weather",
+            "response": {
+              "temp": "20C"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "generationConfig": {
+    "temperature": 0.3,
+    "topP": 0.9,
+    "maxOutputTokens": 256,
+    "stopSequences": [
+      "END"
+    ],
+    "responseMimeType": "application/json"
+  },
+  "tools": [
+    {
+      "functionDeclarations": [
+        {
+          "name": "get_weather",
+          "description": "Get weather",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "city": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
