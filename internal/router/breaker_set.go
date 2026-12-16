@@ -106,5 +106,8 @@ func (s *BreakerSet) Filter(cands []Candidate) []Candidate {
 	if len(healthy) > 0 {
 		return healthy
 	}
+	if bestIdx < 0 || bestIdx >= len(cands) {
+		bestIdx = 0
+	}
 	return []Candidate{cands[bestIdx]}
 }
