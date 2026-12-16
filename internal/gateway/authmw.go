@@ -51,8 +51,8 @@ func AuthMiddleware(authN TokenVerifier) func(http.Handler) http.Handler {
 }
 
 func isAuthExcluded(path string) bool {
-	if path == "/healthz" || path == "/readyz" || path == "/metrics" || path == "/admin" {
+	if path == "/" || path == "/healthz" || path == "/readyz" || path == "/metrics" || path == "/admin" || path == "/ui" {
 		return true
 	}
-	return strings.HasPrefix(path, "/admin/")
+	return strings.HasPrefix(path, "/admin/") || strings.HasPrefix(path, "/ui/")
 }

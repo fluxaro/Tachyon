@@ -2,18 +2,25 @@ package gateway
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
+	"github.com/fluxaro/tachyon/internal/cache"
 	"github.com/fluxaro/tachyon/internal/config"
 	"github.com/fluxaro/tachyon/internal/provider"
 	"github.com/fluxaro/tachyon/internal/router"
+	"github.com/fluxaro/tachyon/internal/telemetry"
 )
 
 // Target identifies a resolved upstream provider, model name, and pricing.
@@ -45,24 +52,42 @@ type Deps struct {
 	Auth            TokenVerifier
 	Limiter         Limiter
 	Redactor        Redactor
+	Telemetry       TelemetryEmitter
+	Metrics         *telemetry.Metrics
+	TracerProvider  trace.TracerProvider
+	MetricsToken    string
+	Admin           http.Handler
+	UI              http.Handler
+	L1              *cache.L1
+	L2              *cache.L2
+	CacheConfig     func() config.CacheConfig
 	MaxAttempts     int
 }
 
 // Server is the Tachyon HTTP gateway server.
 type Server struct {
-	cfg         config.ServerConfig
-	logger      *slog.Logger
-	checks      []ReadinessCheck
-	router      Router
-	models      []string
-	breakers    *router.BreakerSet
-	auth        TokenVerifier
-	limiter     Limiter
-	redactor    Redactor
-	maxAttempts int
-	clock       func() time.Time
-	createdAt   int64
-	handler     http.Handler
+	cfg          config.ServerConfig
+	logger       *slog.Logger
+	checks       []ReadinessCheck
+	router       Router
+	models       []string
+	breakers     *router.BreakerSet
+	auth         TokenVerifier
+	limiter      Limiter
+	redactor     Redactor
+	telemetry    TelemetryEmitter
+	metrics      *telemetry.Metrics
+	tracer       trace.TracerProvider
+	metricsToken string
+	l1           *cache.L1
+	l2           *cache.L2
+	cacheCfgFn   func() config.CacheConfig
+	maxAttempts  int
+	clock        func() time.Time
+	createdAt    int64
+	handler      http.Handler
+	ui           http.Handler
+	draining     atomic.Bool
 
 	mu   sync.RWMutex
 	addr string
@@ -85,33 +110,57 @@ func NewServer(deps Deps, cfg config.ServerConfig) *Server {
 	}
 
 	s := &Server{
-		cfg:         cfg,
-		logger:      logger,
-		checks:      append([]ReadinessCheck(nil), deps.ReadinessChecks...),
-		router:      deps.Router,
-		models:      append([]string(nil), deps.Models...),
-		breakers:    deps.Breakers,
-		auth:        deps.Auth,
-		limiter:     deps.Limiter,
-		redactor:    deps.Redactor,
-		maxAttempts: maxAttempts,
-		clock:       clock,
-		createdAt:   clock().Unix(),
+		cfg:          cfg,
+		logger:       logger,
+		checks:       append([]ReadinessCheck(nil), deps.ReadinessChecks...),
+		router:       deps.Router,
+		models:       append([]string(nil), deps.Models...),
+		breakers:     deps.Breakers,
+		auth:         deps.Auth,
+		limiter:      deps.Limiter,
+		redactor:     deps.Redactor,
+		telemetry:    deps.Telemetry,
+		metrics:      deps.Metrics,
+		tracer:       deps.TracerProvider,
+		metricsToken: deps.MetricsToken,
+		l1:           deps.L1,
+		l2:           deps.L2,
+		cacheCfgFn:   deps.CacheConfig,
+		maxAttempts:  maxAttempts,
+		clock:        clock,
+		createdAt:    clock().Unix(),
+		ui:           deps.UI,
+	}
+
+	if s.metrics != nil && len(s.models) > 0 {
+		s.metrics.SetKnownModels(s.models)
 	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 	mux.HandleFunc("GET /readyz", s.handleReadyz)
+	mux.HandleFunc("GET /metrics", s.handleMetrics)
 	mux.HandleFunc("POST /v1/chat/completions", s.handleChatCompletions)
 	mux.HandleFunc("POST /v1/embeddings", s.handleEmbeddings)
 	mux.HandleFunc("GET /v1/models", s.handleModels)
-	mux.HandleFunc("/", s.handleNotFound)
+	if deps.Admin != nil {
+		mux.Handle("/admin/api/", deps.Admin)
+	}
+	if deps.UI != nil {
+		mux.Handle("GET /ui/", deps.UI)
+		mux.HandleFunc("GET /ui", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/ui/", http.StatusMovedPermanently)
+		})
+	}
+	mux.HandleFunc("/", s.handleRoot)
 
-	// Outermost first: Recover -> RequestID -> AccessLog -> BodyLimit -> Auth -> mux.
+	// Outermost first: Recover -> otelhttp -> Inflight -> RequestID -> AccessLog -> BodyLimit -> Auth -> mux.
 	h := AuthMiddleware(deps.Auth)(mux)
 	h = BodyLimit(cfg.MaxBodyBytes)(h)
 	h = AccessLog(logger, clock)(h)
 	h = RequestID()(h)
+	h = inflightMiddleware(s.metrics)(h)
+	h = telemetry.HTTPMiddleware(s.tracer, "tachyon.http")(h)
 	h = Recover(logger)(h)
 	s.handler = h
 
@@ -163,6 +212,11 @@ func (s *Server) Run(ctx context.Context) error {
 	case err := <-serveErrCh:
 		return err
 	case <-ctx.Done():
+		s.draining.Store(true)
+		if s.cfg.DrainDelay > 0 {
+			timer := time.NewTimer(s.cfg.DrainDelay)
+			<-timer.C
+		}
 		timeout := s.cfg.ShutdownTimeout
 		if timeout <= 0 {
 			timeout = 15 * time.Second
@@ -183,6 +237,9 @@ func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 	var failing []string
+	if s.draining.Load() {
+		failing = append(failing, "draining")
+	}
 	for _, c := range s.checks {
 		if c.Check == nil {
 			continue
@@ -207,6 +264,56 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet && r.URL.Path == "/" && s.ui != nil && strings.Contains(r.Header.Get("Accept"), "text/html") {
+		http.Redirect(w, r, "/ui/", http.StatusFound)
+		return
+	}
+	s.handleNotFound(w, r)
+}
+
 func (s *Server) handleNotFound(w http.ResponseWriter, r *http.Request) {
 	WriteError(w, http.StatusNotFound, ErrTypeInvalidRequest, "not_found", fmt.Sprintf("unknown endpoint: %s %s", r.Method, r.URL.Path))
+}
+
+func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	if s.metricsToken != "" {
+		hdr := strings.TrimSpace(r.Header.Get("Authorization"))
+		var tok string
+		if len(hdr) >= 7 && strings.EqualFold(hdr[:7], "Bearer ") {
+			tok = strings.TrimSpace(hdr[7:])
+		}
+		if subtle.ConstantTimeCompare([]byte(tok), []byte(s.metricsToken)) != 1 {
+			WriteError(w, http.StatusUnauthorized, ErrTypeAuthentication, "invalid_metrics_token", "invalid metrics token")
+			return
+		}
+	}
+	if s.metrics == nil {
+		WriteError(w, http.StatusNotFound, ErrTypeInvalidRequest, "metrics_disabled", "metrics are not configured")
+		return
+	}
+	s.syncBreakerMetrics()
+	s.metrics.Handler().ServeHTTP(w, r)
+}
+
+func (s *Server) syncBreakerMetrics() {
+	if s.metrics == nil || s.breakers == nil {
+		return
+	}
+	for _, snap := range s.breakers.Snapshots() {
+		s.metrics.SetCircuitState(snap.Name, snap.State)
+	}
+}
+
+func inflightMiddleware(m *telemetry.Metrics) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		if m == nil {
+			return next
+		}
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			m.InflightRequests.Inc()
+			defer m.InflightRequests.Dec()
+			next.ServeHTTP(w, r)
+		})
+	}
 }

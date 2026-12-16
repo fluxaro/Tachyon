@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"strings"
@@ -39,6 +40,7 @@ type Principal struct {
 	SystemPrompt   string
 	CacheNamespace string
 	ExpiresAt      *time.Time
+	Metadata       map[string]any
 }
 
 // KeyLookup is the consumer-side store interface used by Authenticator.
@@ -119,6 +121,11 @@ func (a *Authenticator) Verify(ctx context.Context, authHeader string) (*Princip
 		return nil, ErrExpired
 	}
 
+	var meta map[string]any
+	if len(vk.Metadata) > 0 {
+		_ = json.Unmarshal(vk.Metadata, &meta)
+	}
+
 	return &Principal{
 		KeyID:          vk.ID,
 		Name:           vk.Name,
@@ -130,6 +137,7 @@ func (a *Authenticator) Verify(ctx context.Context, authHeader string) (*Princip
 		SystemPrompt:   vk.SystemPrompt,
 		CacheNamespace: vk.CacheNamespace,
 		ExpiresAt:      vk.ExpiresAt,
+		Metadata:       meta,
 	}, nil
 }
 

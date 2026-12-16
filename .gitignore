@@ -11,6 +11,7 @@ web/dist/*
 # Environment and local config
 .env
 .env.*
+!.env.example
 *.local.yaml
 
 # Coverage and test artifacts

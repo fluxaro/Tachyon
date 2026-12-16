@@ -1,0 +1,66 @@
+services:
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - redis_data:/data
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-tachyon}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tachyon}
+      POSTGRES_DB: ${POSTGRES_DB:-tachyon}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tachyon} -d ${POSTGRES_DB:-tachyon}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+
+  migrate:
+    build:
+      context: .
+    command: ["migrate", "up", "-config", "/etc/tachyon/tachyon.yaml"]
+    env_file:
+      - .env.example
+    volumes:
+      - ./tachyon.yaml:/etc/tachyon/tachyon.yaml:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  tachyon:
+    build:
+      context: .
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env.example
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./tachyon.yaml:/etc/tachyon/tachyon.yaml:ro
+      - tachyon_spill:/var/lib/tachyon
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+volumes:
+  redis_data:
+  pg_data:
+  tachyon_spill:

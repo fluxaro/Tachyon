@@ -54,7 +54,7 @@ func TestStoreMigrationsCRUDAndVectorRoundTrip(t *testing.T) {
 	if err := Migrate(ctx, pool, "up"); err != nil {
 		t.Fatalf("Migrate up 1: %v", err)
 	}
-	for range 4 {
+	for range 5 {
 		if err := Migrate(ctx, pool, "down"); err != nil {
 			t.Fatalf("Migrate down: %v", err)
 		}

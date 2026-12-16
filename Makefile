@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 BINARY  := bin/tachyon
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
-.PHONY: build run fmt vet lint test test-integration test-e2e fuzz bench web clean dev-up dev-down
+.PHONY: build run fmt vet lint test test-integration test-e2e fuzz bench bench-e2e web clean dev-up dev-down
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BINARY) ./cmd/tachyon
@@ -37,7 +37,10 @@ fuzz:
 	done
 
 bench:
-	go test -bench=. -benchmem ./...
+	./benchmarks/micro.sh
+
+bench-e2e:
+	WRITE_RESULTS=1 ./benchmarks/overhead.sh
 
 web:
 	cd web && npm ci && npm run build

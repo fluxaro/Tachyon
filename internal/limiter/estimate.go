@@ -7,6 +7,7 @@ import (
 
 	"github.com/pkoukk/tiktoken-go"
 	tiktoken_loader "github.com/pkoukk/tiktoken-go-loader"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/fluxaro/tachyon/internal/provider"
 )
@@ -16,12 +17,35 @@ const (
 	microPerMillion                = 1_000_000
 )
 
-var initTiktokenOnce sync.Once
+var (
+	initTiktokenOnce sync.Once
+	encCache         sync.Map
+	encSF            singleflight.Group
+)
 
 func ensureOfflineBPE() {
 	initTiktokenOnce.Do(func() {
 		tiktoken.SetBpeLoader(tiktoken_loader.NewOfflineLoader())
 	})
+}
+
+func getEncoding(model string) *tiktoken.Tiktoken {
+	if v, ok := encCache.Load(model); ok {
+		enc, _ := v.(*tiktoken.Tiktoken)
+		return enc
+	}
+	v, _, _ := encSF.Do(model, func() (any, error) {
+		ensureOfflineBPE()
+		enc, err := tiktoken.EncodingForModel(model)
+		if err != nil {
+			encCache.Store(model, (*tiktoken.Tiktoken)(nil))
+			return nil, nil
+		}
+		encCache.Store(model, enc)
+		return enc, nil
+	})
+	enc, _ := v.(*tiktoken.Tiktoken)
+	return enc
 }
 
 // CountPromptTokens estimates the prompt token count for req using offline
@@ -30,10 +54,9 @@ func CountPromptTokens(req *provider.ChatRequest) int {
 	if req == nil {
 		return 0
 	}
-	ensureOfflineBPE()
 
-	enc, err := tiktoken.EncodingForModel(req.Model)
-	if err != nil {
+	enc := getEncoding(req.Model)
+	if enc == nil {
 		chars := 0
 		for _, m := range req.Messages {
 			chars += len(m.Role) + len(m.Content.Text()) + 4

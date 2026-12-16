@@ -101,6 +101,22 @@ func (r *Reloader) Version() ConfigVersion {
 	}
 }
 
+// CacheConfig returns the active hot-reloaded cache configuration.
+func (r *Reloader) CacheConfig() config.CacheConfig {
+	if cfg := r.cfg.Load(); cfg != nil {
+		return cfg.Cache
+	}
+	return config.CacheConfig{}
+}
+
+// RedactedConfig returns a redacted copy of the active configuration.
+func (r *Reloader) RedactedConfig() *config.Config {
+	if cfg := r.cfg.Load(); cfg != nil {
+		return cfg.Redacted()
+	}
+	return nil
+}
+
 // Wait blocks until all grace-period cleanup goroutines have exited.
 func (r *Reloader) Wait() {
 	r.wg.Wait()

@@ -12,7 +12,13 @@ import (
 	"github.com/fluxaro/tachyon/internal/limiter"
 	"github.com/fluxaro/tachyon/internal/privacy"
 	"github.com/fluxaro/tachyon/internal/provider"
+	"github.com/fluxaro/tachyon/internal/telemetry"
 )
+
+// TelemetryEmitter enqueues completed request events asynchronously.
+type TelemetryEmitter interface {
+	Emit(ev telemetry.Event) bool
+}
 
 // Limiter defines the atomic rate/budget guard interface consumed by the gateway.
 type Limiter interface {
@@ -44,17 +50,33 @@ type chatPipeline struct {
 	actualUsage    *provider.Usage
 	producedChars  int
 	usageEstimated bool
+	requestID      string
+	startTime      time.Time
+	upstreamDur    time.Duration
+	ttftMs         int
+	failovers      int
+	status         int
+	l1Key          string
+	l2Eligible     bool
+	cacheStatus    string
+	cacheHit       string
 }
 
-func newChatPipeline(srv *Server, req *provider.ChatRequest) *chatPipeline {
+func newChatPipeline(srv *Server, req *provider.ChatRequest, r *http.Request) *chatPipeline {
 	return &chatPipeline{
 		srv:         srv,
 		req:         req,
 		publicModel: req.Model,
+		requestID:   RequestIDFromContext(r.Context()),
+		startTime:   srv.clock(),
+		status:      http.StatusOK,
 	}
 }
 
 func (p *chatPipeline) authorizeAndInject(w http.ResponseWriter, r *http.Request) bool {
+	_, span := telemetry.StartSpan(r.Context(), p.srv.tracer, "auth")
+	defer span.End()
+
 	pr, ok := PrincipalFromContext(r.Context())
 	if !ok {
 		return true
@@ -90,6 +112,8 @@ func (p *chatPipeline) reserve(w http.ResponseWriter, r *http.Request) bool {
 	if p.srv.limiter == nil || !p.hasPrincipal {
 		return true
 	}
+	ctx, span := telemetry.StartSpan(r.Context(), p.srv.tracer, "limiter")
+	defer span.End()
 
 	p.estPromptToks = limiter.CountPromptTokens(p.req)
 	estTotal := limiter.EstimateTokens(p.req)
@@ -107,8 +131,9 @@ func (p *chatPipeline) reserve(w http.ResponseWriter, r *http.Request) bool {
 	}
 	estCost := limiter.EstimateCost(p.estPromptToks, estOut, maxInPrice, maxOutPrice)
 
-	resv, denial, err := p.srv.limiter.Reserve(r.Context(), *p.principal, estTotal, estCost)
+	resv, denial, err := p.srv.limiter.Reserve(ctx, *p.principal, estTotal, estCost)
 	if denial != nil {
+		p.srv.metrics.RecordLimiterDenied(denial.Reason)
 		writeRateLimitDenial(w, p.principal, denial)
 		return false
 	}
@@ -140,10 +165,12 @@ func writeRateLimitDenial(w http.ResponseWriter, pr *auth.Principal, d *limiter.
 	WriteError(w, http.StatusTooManyRequests, ErrTypeRateLimit, d.Code, d.Message)
 }
 
-func (p *chatPipeline) redact() {
+func (p *chatPipeline) redact(ctx context.Context) {
 	if p.srv.redactor == nil {
 		return
 	}
+	_, span := telemetry.StartSpan(ctx, p.srv.tracer, "privacy")
+	defer span.End()
 	p.req.Messages, p.mapping = p.srv.redactor.RedactMessages(p.req.Messages)
 }
 
@@ -152,16 +179,47 @@ func (p *chatPipeline) settle(reqCtx context.Context) {
 		if p.mapping != nil {
 			p.mapping.Release()
 		}
-		if p.srv.limiter == nil || !p.hasReservation {
-			return
-		}
 		// Detached context with 5s timeout ensures settlement completes even if
 		// the client cancelled the request context or a panic occurred.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(reqCtx), 5*time.Second)
 		defer cancel()
 
 		if !p.committed {
-			_ = p.srv.limiter.Release(ctx, p.resv)
+			if p.srv.limiter != nil && p.hasReservation {
+				_ = p.srv.limiter.Release(ctx, p.resv)
+			}
+			if p.cacheHit != "" {
+				var keyID string
+				if p.hasPrincipal {
+					keyID = p.principal.KeyID
+				}
+				var inTok, outTok int
+				if p.actualUsage != nil {
+					inTok = p.actualUsage.PromptTokens
+					outTok = p.actualUsage.CompletionTokens
+				}
+				totalDur := p.srv.clock().Sub(p.startTime)
+				p.srv.metrics.ObserveRequest(p.publicModel, "cache", p.status, p.cacheHit, totalDur, 0, totalDur, inTok, outTok, 0)
+				if p.srv.telemetry != nil {
+					p.srv.telemetry.Emit(telemetry.Event{
+						TS:               p.srv.clock().UTC(),
+						RequestID:        p.requestID,
+						KeyID:            keyID,
+						Model:            p.publicModel,
+						Provider:         "cache",
+						UpstreamModel:    p.publicModel,
+						Status:           p.status,
+						Cache:            p.cacheHit,
+						DurationMs:       int(totalDur.Milliseconds()),
+						PromptTokens:     inTok,
+						CompletionTokens: outTok,
+						CostMicroUSD:     0,
+						SpendMicroUSD:    0,
+						Kind:             "primary",
+						OutputChars:      p.producedChars,
+					})
+				}
+			}
 			return
 		}
 
@@ -178,7 +236,44 @@ func (p *chatPipeline) settle(reqCtx context.Context) {
 			p.usageEstimated = true
 		}
 		actualCost := limiter.EstimateCost(inTok, outTok, p.actualTarget.Prices.InputMicroUSD, p.actualTarget.Prices.OutputMicroUSD)
-		_ = p.srv.limiter.Reconcile(ctx, p.resv, inTok+outTok, actualCost)
+		if p.srv.limiter != nil && p.hasReservation {
+			_ = p.srv.limiter.Reconcile(ctx, p.resv, inTok+outTok, actualCost)
+		}
+
+		totalDur := p.srv.clock().Sub(p.startTime)
+		overhead := max(0, totalDur-p.upstreamDur)
+		var provName string
+		if p.actualTarget.Provider != nil {
+			provName = p.actualTarget.Provider.Name()
+		}
+		p.srv.metrics.ObserveRequest(p.publicModel, provName, p.status, "none", totalDur, time.Duration(p.ttftMs)*time.Millisecond, overhead, inTok, outTok, actualCost)
+		p.srv.syncBreakerMetrics()
+
+		if p.srv.telemetry != nil && p.actualTarget.Provider != nil {
+			keyID := ""
+			if p.hasPrincipal {
+				keyID = p.principal.KeyID
+			}
+			p.srv.telemetry.Emit(telemetry.Event{
+				TS:               p.srv.clock().UTC(),
+				RequestID:        p.requestID,
+				KeyID:            keyID,
+				Model:            p.publicModel,
+				Provider:         provName,
+				UpstreamModel:    p.actualTarget.UpstreamModel,
+				Status:           p.status,
+				Cache:            "none",
+				Failovers:        p.failovers,
+				TTFTMs:           p.ttftMs,
+				DurationMs:       int(totalDur.Milliseconds()),
+				PromptTokens:     inTok,
+				CompletionTokens: outTok,
+				CostMicroUSD:     actualCost,
+				SpendMicroUSD:    actualCost,
+				Kind:             "primary",
+				OutputChars:      p.producedChars,
+			})
+		}
 	})
 }
 
@@ -198,11 +293,3 @@ func (s *prependChunkStream) Recv() (*provider.Chunk, error) {
 
 func (s *prependChunkStream) Usage() *provider.Usage { return s.rest.Usage() }
 func (s *prependChunkStream) Close() error           { return s.rest.Close() }
-
-func wrapRehydratedStream(first *provider.Chunk, rest provider.Stream, m *privacy.Mapping) provider.Stream {
-	combined := &prependChunkStream{first: first, rest: rest}
-	if m == nil || m.Len() == 0 {
-		return combined
-	}
-	return privacy.WrapStream(combined, m)
-}

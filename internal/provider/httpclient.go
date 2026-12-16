@@ -5,6 +5,8 @@ package provider
 import (
 	"net/http"
 	"time"
+
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 const (
@@ -44,11 +46,25 @@ func NewTransport(opts TransportOptions) *http.Transport {
 	}
 }
 
-// NewHTTPClient returns a shared *http.Client using NewTransport(opts).
+type idleClosingTransport struct {
+	http.RoundTripper
+	base *http.Transport
+}
+
+func (t *idleClosingTransport) CloseIdleConnections() {
+	t.base.CloseIdleConnections()
+}
+
+// NewHTTPClient returns a shared *http.Client using NewTransport(opts) wrapped
+// with OpenTelemetry traceparent propagation.
 // Client.Timeout is intentionally left unset so streaming responses are not
 // terminated prematurely; callers enforce deadlines via request contexts.
 func NewHTTPClient(opts TransportOptions) *http.Client {
+	base := NewTransport(opts)
 	return &http.Client{
-		Transport: NewTransport(opts),
+		Transport: &idleClosingTransport{
+			RoundTripper: otelhttp.NewTransport(base),
+			base:         base,
+		},
 	}
 }

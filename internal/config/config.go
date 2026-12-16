@@ -37,6 +37,7 @@ type ServerConfig struct {
 	IdleTimeout       time.Duration `yaml:"idle_timeout"`
 	MaxBodyBytes      int64         `yaml:"max_body_bytes"`
 	ShutdownTimeout   time.Duration `yaml:"shutdown_timeout"`
+	DrainDelay        time.Duration `yaml:"drain_delay"`
 }
 
 // ProviderConfig configures an upstream LLM provider.
@@ -126,6 +127,8 @@ type TelemetryConfig struct {
 type AdminConfig struct {
 	Enabled        bool   `yaml:"enabled"`
 	BootstrapToken string `yaml:"bootstrap_token"`
+	MetricsToken   string `yaml:"metrics_token"`
+	ChaosEnabled   bool   `yaml:"chaos_enabled"`
 }
 
 // LogConfig configures structured logging.
@@ -376,6 +379,9 @@ func (c *Config) Redacted() *Config {
 	}
 	if cp.Admin.BootstrapToken != "" {
 		cp.Admin.BootstrapToken = redactedValue
+	}
+	if cp.Admin.MetricsToken != "" {
+		cp.Admin.MetricsToken = redactedValue
 	}
 
 	return &cp

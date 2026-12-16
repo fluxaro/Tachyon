@@ -9,9 +9,12 @@ import (
 	"strconv"
 	"strings"
 
+	"go.opentelemetry.io/otel/attribute"
+
 	"github.com/fluxaro/tachyon/internal/provider"
 	"github.com/fluxaro/tachyon/internal/router"
 	"github.com/fluxaro/tachyon/internal/stream"
+	"github.com/fluxaro/tachyon/internal/telemetry"
 )
 
 const defaultMaxFailoverAttempts = 3
@@ -28,12 +31,21 @@ func (s *Server) allowAttempt(providerName string) (*router.Permit, bool) {
 }
 
 func (s *Server) logFailover(ctx context.Context, from, to string, err error) {
+	s.metrics.RecordFailover(from, to, failoverReason(err))
 	s.logger.Warn("failover",
 		"request_id", RequestIDFromContext(ctx),
 		"from", from,
 		"to", to,
 		"reason", err.Error(),
 	)
+}
+
+func failoverReason(err error) string {
+	var pe *provider.ProviderError
+	if errors.As(err, &pe) && pe.Status > 0 {
+		return strconv.Itoa(pe.Status)
+	}
+	return "error"
 }
 
 func nextProviderName(targets []Target, currentIdx int) string {
@@ -68,7 +80,13 @@ func (s *Server) executeChatFailover(
 		attemptReq := *req
 		attemptReq.Model = target.UpstreamModel
 
-		resp, err := target.Provider.Chat(ctx, &attemptReq)
+		upCtx, upSpan := telemetry.StartSpan(ctx, s.tracer, "upstream",
+			attribute.String("provider", target.Provider.Name()),
+			attribute.String("upstream_model", target.UpstreamModel),
+			attribute.Int("attempt", len(tried)+1),
+		)
+		resp, err := target.Provider.Chat(upCtx, &attemptReq)
+		upSpan.End()
 		if err == nil {
 			permit.Done(nil)
 			return resp, target, len(tried), true
@@ -127,8 +145,15 @@ func (s *Server) executeStreamFailover(
 		attemptReq.Model = target.UpstreamModel
 		attemptReq.StreamOptions = &provider.StreamOptions{IncludeUsage: true}
 
-		st, err := target.Provider.ChatStream(ctx, &attemptReq)
+		upStart := s.clock()
+		upCtx, upSpan := telemetry.StartSpan(ctx, s.tracer, "upstream",
+			attribute.String("provider", target.Provider.Name()),
+			attribute.String("upstream_model", target.UpstreamModel),
+			attribute.Int("attempt", len(tried)+1),
+		)
+		st, err := target.Provider.ChatStream(upCtx, &attemptReq)
 		if err != nil {
+			upSpan.End()
 			if ctx.Err() != nil {
 				return nil, false
 			}
@@ -145,6 +170,7 @@ func (s *Server) executeStreamFailover(
 
 		firstChunk, err := readFirstNonEmptyChunk(st)
 		if err != nil {
+			upSpan.End()
 			_ = st.Close()
 			if ctx.Err() != nil {
 				return nil, false
@@ -167,6 +193,9 @@ func (s *Server) executeStreamFailover(
 			s.logFailover(ctx, target.Provider.Name(), nextProviderName(targets, i), err)
 			continue
 		}
+
+		upSpan.SetAttributes(attribute.Int64("ttft_ms", s.clock().Sub(upStart).Milliseconds()))
+		upSpan.End()
 
 		return &committedStream{
 			stream:     st,

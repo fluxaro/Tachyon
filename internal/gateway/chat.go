@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/fluxaro/tachyon/internal/cache"
 	"github.com/fluxaro/tachyon/internal/privacy"
 	"github.com/fluxaro/tachyon/internal/provider"
 	"github.com/fluxaro/tachyon/internal/stream"
@@ -32,7 +33,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	pipe := newChatPipeline(s, &req)
+	pipe := newChatPipeline(s, &req, r)
 	defer pipe.settle(r.Context())
 
 	if !pipe.authorizeAndInject(w, r) {
@@ -44,7 +45,10 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	if !pipe.reserve(w, r) {
 		return
 	}
-	pipe.redact()
+	pipe.redact(r.Context())
+	if pipe.lookupCache(w, r) {
+		return
+	}
 
 	if !req.Stream {
 		s.runNonStreamPipeline(w, r, pipe)
@@ -55,17 +59,22 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) runNonStreamPipeline(w http.ResponseWriter, r *http.Request, pipe *chatPipeline) {
 	meter := stream.NewMeter(s.clock)
+	upStart := s.clock()
 	resp, target, failovers, ok := s.executeChatFailover(w, r, pipe.targets, pipe.req)
+	pipe.upstreamDur += s.clock().Sub(upStart)
 	if !ok {
 		return
 	}
 
+	pipe.cacheWriteResponse(r.Context(), resp)
 	resp = privacy.RehydrateResponse(resp, pipe.mapping)
 	resp.Model = pipe.publicModel
 
 	pipe.committed = true
 	pipe.actualTarget = target
 	pipe.actualUsage = resp.Usage
+	pipe.failovers = failovers
+	pipe.ttftMs = int(meter.Duration().Milliseconds())
 	for _, c := range resp.Choices {
 		pipe.producedChars += len(c.Message.Content.Text())
 	}
@@ -89,6 +98,9 @@ func (s *Server) runNonStreamPipeline(w http.ResponseWriter, r *http.Request, pi
 	)
 
 	setSuccessHeaders(w, target.Provider.Name(), failovers)
+	if pipe.cacheStatus != "" {
+		w.Header().Set(cache.HeaderCacheStatus, pipe.cacheStatus)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(resp)
@@ -98,20 +110,28 @@ func (s *Server) runStreamPipeline(w http.ResponseWriter, r *http.Request, pipe 
 	clientIncludeUsage := pipe.req.StreamOptions != nil && pipe.req.StreamOptions.IncludeUsage
 	meter := stream.NewMeter(s.clock)
 
+	upStart := s.clock()
 	cs, ok := s.executeStreamFailover(w, r, pipe.targets, pipe.req)
 	if !ok {
+		pipe.upstreamDur += s.clock().Sub(upStart)
 		return
 	}
 	defer func() { _ = cs.stream.Close() }()
 
 	pipe.committed = true
 	pipe.actualTarget = cs.target
+	pipe.failovers = cs.failovers
 
 	meter.MarkFirstContent()
+	pipe.ttftMs = int(meter.TTFT().Milliseconds())
+	pipe.upstreamDur += s.clock().Sub(upStart)
 	setSuccessHeaders(w, cs.target.Provider.Name(), cs.failovers)
+	if pipe.cacheStatus != "" {
+		w.Header().Set(cache.HeaderCacheStatus, pipe.cacheStatus)
+	}
 	sw := stream.NewWriter(w)
 
-	wrapped := wrapRehydratedStream(cs.firstChunk, cs.stream, pipe.mapping)
+	wrapped := pipe.wrapStreamForCache(r.Context(), cs.firstChunk, cs.stream)
 	for {
 		ch, err := wrapped.Recv()
 		if errors.Is(err, io.EOF) {
