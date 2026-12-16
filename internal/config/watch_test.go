@@ -24,7 +24,7 @@ func TestWatcherDebounceAndEditorRename(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	w, err := NewWatcher(cfgPath, WatchOptions{Debounce: 80 * time.Millisecond})
+	w, err := NewWatcher(cfgPath, WatchOptions{Debounce: 250 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}

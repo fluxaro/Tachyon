@@ -81,11 +81,11 @@ func (s *BreakerSet) Filter(cands []Candidate) []Candidate {
 	now := s.cfg.Clock()
 
 	healthy := make([]Candidate, 0, len(cands))
-	bestIdx := 0
+	bestCand := cands[0]
 	var soonestRetry = now.Add(24 * 365 * 100 * 1000) // sentinel far future
 	hasSoonest := false
 
-	for i, c := range cands {
+	for _, c := range cands {
 		b := s.Get(c.Name)
 		if b == nil {
 			healthy = append(healthy, c)
@@ -98,7 +98,7 @@ func (s *BreakerSet) Filter(cands []Candidate) []Candidate {
 		}
 		if !hasSoonest || retryAt.Before(soonestRetry) {
 			soonestRetry = retryAt
-			bestIdx = i
+			bestCand = c
 			hasSoonest = true
 		}
 	}
@@ -106,8 +106,5 @@ func (s *BreakerSet) Filter(cands []Candidate) []Candidate {
 	if len(healthy) > 0 {
 		return healthy
 	}
-	if bestIdx < 0 || bestIdx >= len(cands) {
-		bestIdx = 0
-	}
-	return []Candidate{cands[bestIdx]}
+	return []Candidate{bestCand}
 }
