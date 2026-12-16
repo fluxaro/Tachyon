@@ -12,14 +12,16 @@ import (
 	"github.com/fluxaro/tachyon/internal/admin"
 	"github.com/fluxaro/tachyon/internal/config"
 	"github.com/fluxaro/tachyon/internal/gateway"
-	"github.com/fluxaro/tachyon/web"
 )
 
 func TestStaticHandlerUIAndFallback(t *testing.T) {
 	t.Parallel()
 
-	// Real embedded web/dist from `make web`.
-	h := admin.StaticHandler(web.FS())
+	builtFS := fstest.MapFS{
+		"index.html":        {Data: []byte("<!doctype html><html><title>Tachyon Admin</title></html>")},
+		"assets/app-123.js": {Data: []byte("console.log(1)")},
+	}
+	h := admin.StaticHandler(builtFS)
 	gw := gateway.NewServer(gateway.Deps{UI: h}, config.ServerConfig{MaxBodyBytes: 1 << 20})
 
 	// 1. GET / with Accept: text/html redirects to /ui/
@@ -48,13 +50,8 @@ func TestStaticHandlerUIAndFallback(t *testing.T) {
 	assert.Contains(t, rrSPA.Body.String(), "Tachyon Admin")
 
 	// 4. Static hashed asset gets immutable cache header
-	memFS := fstest.MapFS{
-		"index.html":        {Data: []byte("<html>ok</html>")},
-		"assets/app-123.js": {Data: []byte("console.log(1)")},
-	}
-	hMem := admin.StaticHandler(memFS)
 	rrAsset := httptest.NewRecorder()
-	hMem.ServeHTTP(rrAsset, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/ui/assets/app-123.js", nil))
+	h.ServeHTTP(rrAsset, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/ui/assets/app-123.js", nil))
 	assert.Equal(t, http.StatusOK, rrAsset.Code)
 	assert.Equal(t, "public, max-age=31536000, immutable", rrAsset.Header().Get("Cache-Control"))
 

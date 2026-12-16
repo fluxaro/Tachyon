@@ -146,27 +146,20 @@ func TestLiveHubRingBufferAndSlowSubscriberDrop(t *testing.T) {
 	_, slowCh, unsubSlow := hub.Subscribe()
 	defer unsubSlow()
 
-	// Publish 100 more events while draining fastCh.
-	var received int
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for received < 100 {
-			ev, ok := <-fastCh
-			if !ok {
-				return
-			}
-			_ = ev
-			received++
-		}
-	}()
-
+	// Publish 100 more events while draining fastCh in batches so fastCh never
+	// exceeds its 64-event buffer even on slow CI runners.
 	for i := range 100 {
 		hub.Publish(admin.TraceEvent{Tokens: 600 + i})
+		if i%32 == 31 {
+			for range 32 {
+				<-fastCh
+			}
+		}
 	}
-	<-done
+	for range 100 % 32 {
+		<-fastCh
+	}
 
-	assert.Equal(t, 100, received)
 	assert.GreaterOrEqual(t, hub.DroppedSubscribers(), int64(1))
 	// slowCh must be closed.
 	for range slowCh {
