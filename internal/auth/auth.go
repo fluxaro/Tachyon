@@ -39,6 +39,7 @@ type Principal struct {
 	BudgetMicroUSD int64
 	SystemPrompt   string
 	CacheNamespace string
+	AuditEnabled   bool
 	ExpiresAt      *time.Time
 	Metadata       map[string]any
 }
@@ -136,6 +137,7 @@ func (a *Authenticator) Verify(ctx context.Context, authHeader string) (*Princip
 		BudgetMicroUSD: vk.BudgetMicroUSD,
 		SystemPrompt:   vk.SystemPrompt,
 		CacheNamespace: vk.CacheNamespace,
+		AuditEnabled:   vk.AuditEnabled,
 		ExpiresAt:      vk.ExpiresAt,
 		Metadata:       meta,
 	}, nil

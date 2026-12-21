@@ -33,6 +33,7 @@ type VirtualKey struct {
 	SpentMicroUSD  int64
 	SystemPrompt   string
 	CacheNamespace string
+	AuditEnabled   bool
 	ExpiresAt      *time.Time
 	RevokedAt      *time.Time
 	CreatedAt      time.Time
@@ -68,13 +69,13 @@ func (s *PGStore) Create(ctx context.Context, k *VirtualKey) error {
 		INSERT INTO virtual_keys (
 			name, key_prefix, key_hash, allowed_models,
 			rpm_limit, tpm_limit, budget_micro_usd, spent_micro_usd,
-			system_prompt, cache_namespace, expires_at, metadata
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+			system_prompt, cache_namespace, audit_enabled, expires_at, metadata
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 		RETURNING id::text, created_at
 	`,
 		k.Name, k.KeyPrefix, k.KeyHash, k.AllowedModels,
 		k.RPMLimit, k.TPMLimit, k.BudgetMicroUSD, k.SpentMicroUSD,
-		k.SystemPrompt, k.CacheNamespace, k.ExpiresAt, meta,
+		k.SystemPrompt, k.CacheNamespace, k.AuditEnabled, k.ExpiresAt, meta,
 	).Scan(&k.ID, &k.CreatedAt)
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -92,13 +93,13 @@ func (s *PGStore) GetByHash(ctx context.Context, keyHash []byte) (*VirtualKey, e
 	err := s.pool.QueryRow(ctx, `
 		SELECT id::text, name, key_prefix, key_hash, allowed_models,
 		       rpm_limit, tpm_limit, budget_micro_usd, spent_micro_usd,
-		       system_prompt, cache_namespace, expires_at, revoked_at, created_at, metadata
+		       system_prompt, cache_namespace, audit_enabled, expires_at, revoked_at, created_at, metadata
 		FROM virtual_keys
 		WHERE key_hash = $1
 	`, keyHash).Scan(
 		&k.ID, &k.Name, &k.KeyPrefix, &k.KeyHash, &k.AllowedModels,
 		&k.RPMLimit, &k.TPMLimit, &k.BudgetMicroUSD, &k.SpentMicroUSD,
-		&k.SystemPrompt, &k.CacheNamespace, &k.ExpiresAt, &k.RevokedAt, &k.CreatedAt, &k.Metadata,
+		&k.SystemPrompt, &k.CacheNamespace, &k.AuditEnabled, &k.ExpiresAt, &k.RevokedAt, &k.CreatedAt, &k.Metadata,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -114,7 +115,7 @@ func (s *PGStore) List(ctx context.Context) ([]VirtualKey, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id::text, name, key_prefix, key_hash, allowed_models,
 		       rpm_limit, tpm_limit, budget_micro_usd, spent_micro_usd,
-		       system_prompt, cache_namespace, expires_at, revoked_at, created_at, metadata
+		       system_prompt, cache_namespace, audit_enabled, expires_at, revoked_at, created_at, metadata
 		FROM virtual_keys
 		ORDER BY created_at DESC
 	`)
@@ -129,7 +130,7 @@ func (s *PGStore) List(ctx context.Context) ([]VirtualKey, error) {
 		if err := rows.Scan(
 			&k.ID, &k.Name, &k.KeyPrefix, &k.KeyHash, &k.AllowedModels,
 			&k.RPMLimit, &k.TPMLimit, &k.BudgetMicroUSD, &k.SpentMicroUSD,
-			&k.SystemPrompt, &k.CacheNamespace, &k.ExpiresAt, &k.RevokedAt, &k.CreatedAt, &k.Metadata,
+			&k.SystemPrompt, &k.CacheNamespace, &k.AuditEnabled, &k.ExpiresAt, &k.RevokedAt, &k.CreatedAt, &k.Metadata,
 		); err != nil {
 			return nil, fmt.Errorf("store: scan virtual key: %w", err)
 		}

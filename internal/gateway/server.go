@@ -18,6 +18,7 @@ import (
 
 	"github.com/fluxaro/tachyon/internal/cache"
 	"github.com/fluxaro/tachyon/internal/config"
+	"github.com/fluxaro/tachyon/internal/privacy"
 	"github.com/fluxaro/tachyon/internal/provider"
 	"github.com/fluxaro/tachyon/internal/router"
 	"github.com/fluxaro/tachyon/internal/telemetry"
@@ -47,12 +48,17 @@ type Deps struct {
 	ReadinessChecks []ReadinessCheck
 	Clock           func() time.Time
 	Router          Router
+	SmartRouter     *router.SmartRouter
 	Models          []string
 	Breakers        *router.BreakerSet
 	Auth            TokenVerifier
 	Limiter         Limiter
 	Redactor        Redactor
+	Guardrails      *privacy.Guardrails
 	Telemetry       TelemetryEmitter
+	Alerts          *telemetry.AlertDispatcher
+	Templates       TemplateResolver
+	EnableBatches   bool
 	Metrics         *telemetry.Metrics
 	TracerProvider  trace.TracerProvider
 	MetricsToken    string
@@ -70,12 +76,17 @@ type Server struct {
 	logger       *slog.Logger
 	checks       []ReadinessCheck
 	router       Router
+	smartRouter  *router.SmartRouter
 	models       []string
 	breakers     *router.BreakerSet
 	auth         TokenVerifier
 	limiter      Limiter
 	redactor     Redactor
+	guardrails   *privacy.Guardrails
 	telemetry    TelemetryEmitter
+	alerts       *telemetry.AlertDispatcher
+	templates    TemplateResolver
+	batches      *BatchQueue
 	metrics      *telemetry.Metrics
 	tracer       trace.TracerProvider
 	metricsToken string
@@ -114,12 +125,16 @@ func NewServer(deps Deps, cfg config.ServerConfig) *Server {
 		logger:       logger,
 		checks:       append([]ReadinessCheck(nil), deps.ReadinessChecks...),
 		router:       deps.Router,
+		smartRouter:  deps.SmartRouter,
 		models:       append([]string(nil), deps.Models...),
 		breakers:     deps.Breakers,
 		auth:         deps.Auth,
 		limiter:      deps.Limiter,
 		redactor:     deps.Redactor,
+		guardrails:   deps.Guardrails,
 		telemetry:    deps.Telemetry,
+		alerts:       deps.Alerts,
+		templates:    deps.Templates,
 		metrics:      deps.Metrics,
 		tracer:       deps.TracerProvider,
 		metricsToken: deps.MetricsToken,
@@ -132,6 +147,10 @@ func NewServer(deps Deps, cfg config.ServerConfig) *Server {
 		ui:           deps.UI,
 	}
 
+	if deps.EnableBatches {
+		s.batches = NewBatchQueue(s)
+	}
+
 	if s.metrics != nil && len(s.models) > 0 {
 		s.metrics.SetKnownModels(s.models)
 	}
@@ -141,7 +160,11 @@ func NewServer(deps Deps, cfg config.ServerConfig) *Server {
 	mux.HandleFunc("GET /readyz", s.handleReadyz)
 	mux.HandleFunc("GET /metrics", s.handleMetrics)
 	mux.HandleFunc("POST /v1/chat/completions", s.handleChatCompletions)
+	mux.HandleFunc("POST /v1/messages", s.handleAnthropicMessages)
 	mux.HandleFunc("POST /v1/embeddings", s.handleEmbeddings)
+	mux.HandleFunc("POST /v1/batches", s.handleCreateBatch)
+	mux.HandleFunc("GET /v1/batches/{id}", s.handleGetBatch)
+	mux.HandleFunc("POST /v1/batches/{id}/cancel", s.handleCancelBatch)
 	mux.HandleFunc("GET /v1/models", s.handleModels)
 	if deps.Admin != nil {
 		mux.Handle("/admin/api/", deps.Admin)
@@ -224,6 +247,9 @@ func (s *Server) Run(ctx context.Context) error {
 		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 		defer cancel()
 		shutdownErr := srv.Shutdown(shutdownCtx)
+		if s.batches != nil {
+			_ = s.batches.Shutdown(shutdownCtx)
+		}
 		serveErr := <-serveErrCh
 		return errors.Join(shutdownErr, serveErr)
 	}
@@ -297,11 +323,16 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) syncBreakerMetrics() {
-	if s.metrics == nil || s.breakers == nil {
+	if s.breakers == nil {
 		return
 	}
 	for _, snap := range s.breakers.Snapshots() {
-		s.metrics.SetCircuitState(snap.Name, snap.State)
+		if s.metrics != nil {
+			s.metrics.SetCircuitState(snap.Name, snap.State)
+		}
+		if s.alerts != nil {
+			s.alerts.NotifyBreakerState(snap.Name, snap.State, snap.Trips)
+		}
 	}
 }
 

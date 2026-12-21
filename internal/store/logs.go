@@ -32,6 +32,8 @@ type RequestLogRow struct {
 	OutputChars      int
 	PrimaryProvider  string
 	PrimaryModel     string
+	AuditPrompt      []byte
+	AuditResponse    []byte
 }
 
 var requestLogColumns = []string{
@@ -54,6 +56,8 @@ var requestLogColumns = []string{
 	"output_chars",
 	"primary_provider",
 	"primary_model",
+	"audit_prompt",
+	"audit_response",
 }
 
 // WriteLogBatch inserts rows into request_logs via pgx.CopyFrom and aggregates
@@ -88,6 +92,13 @@ func (s *PGStore) WriteLogBatch(ctx context.Context, rows []RequestLogRow) error
 		if kindVal == "" {
 			kindVal = "primary"
 		}
+		var auditPrompt, auditResp any
+		if len(r.AuditPrompt) > 0 {
+			auditPrompt = string(r.AuditPrompt)
+		}
+		if len(r.AuditResponse) > 0 {
+			auditResp = string(r.AuditResponse)
+		}
 		copyRows[i] = []any{
 			ts,
 			r.RequestID,
@@ -108,6 +119,8 @@ func (s *PGStore) WriteLogBatch(ctx context.Context, rows []RequestLogRow) error
 			r.OutputChars,
 			r.PrimaryProvider,
 			r.PrimaryModel,
+			auditPrompt,
+			auditResp,
 		}
 		if r.KeyID != "" && r.SpendMicroUSD != 0 {
 			spendByKey[r.KeyID] += r.SpendMicroUSD

@@ -74,6 +74,27 @@ func CountPromptTokens(req *provider.ChatRequest) int {
 	return tokens
 }
 
+// CountEmbedTokens estimates the input token count for embedding inputs using
+// offline tiktoken BPE, falling back to len/4 when the model encoding is unknown.
+func CountEmbedTokens(model string, inputs []string) int {
+	if len(inputs) == 0 {
+		return 0
+	}
+	enc := getEncoding(model)
+	if enc == nil {
+		chars := 0
+		for _, in := range inputs {
+			chars += len(in)
+		}
+		return (chars + 3) / 4
+	}
+	tokens := 0
+	for _, in := range inputs {
+		tokens += len(enc.Encode(in, nil, nil))
+	}
+	return tokens
+}
+
 // EstimateTokens returns the worst-case token count (prompt + max_tokens, or
 // defaultCompletionReserveTokens when max_tokens is unset).
 func EstimateTokens(req *provider.ChatRequest) int {

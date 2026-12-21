@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/fluxaro/tachyon/internal/config"
 )
 
 // Deps holds dependencies required by the admin API Handler.
@@ -22,6 +24,9 @@ type Deps struct {
 	Config          ConfigSource
 	Live            *LiveHub
 	Chaos           *ChaosRegistry
+	Teams           TeamStore
+	Templates       TemplateStore
+	OIDC            config.OIDCConfig
 }
 
 // Handler serves the /admin/api/* HTTP endpoints.
@@ -51,7 +56,15 @@ func NewHandler(deps Deps) *Handler {
 		return h
 	}
 
+	oidc := NewOIDCHandler(deps.OIDC, clock)
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /admin/api/auth/oidc/login", oidc.handleLogin)
+	mux.HandleFunc("GET /admin/api/auth/oidc/callback", oidc.handleCallback)
+	mux.HandleFunc("POST /admin/api/auth/logout", oidc.handleLogout)
+	mux.HandleFunc("GET /admin/api/teams", h.handleListTeams)
+	mux.HandleFunc("POST /admin/api/teams", h.handleCreateTeam)
+	mux.HandleFunc("GET /admin/api/templates", h.handleListTemplates)
+	mux.HandleFunc("POST /admin/api/templates", h.handleCreateTemplate)
 	mux.HandleFunc("GET /admin/api/overview", h.handleOverview)
 	mux.HandleFunc("GET /admin/api/latency", h.handleLatency)
 	mux.HandleFunc("GET /admin/api/requests", h.handleListRequests)
@@ -70,7 +83,7 @@ func NewHandler(deps Deps) *Handler {
 	})
 
 	rl := newIPRateLimiter(clock, deps.RateLimitPerMin)
-	h.handler = authMiddleware(deps.BootstrapToken, rl, deps.Logger)(mux)
+	h.handler = authMiddleware(deps.BootstrapToken, oidc, rl, deps.Logger)(mux)
 	return h
 }
 

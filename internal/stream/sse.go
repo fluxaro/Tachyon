@@ -302,6 +302,24 @@ func (w *Writer) WriteDone() error {
 	return w.WriteData(donePayload)
 }
 
+// WriteEvent writes a named SSE event ("event: <name>\ndata: <data>\n\n") and flushes.
+func (w *Writer) WriteEvent(event string, data []byte) error {
+	w.ensureHeaders()
+	w.buf = w.buf[:0]
+	if event != "" {
+		w.buf = append(w.buf, "event: "...)
+		w.buf = append(w.buf, event...)
+		w.buf = append(w.buf, '\n')
+	}
+	w.buf = append(w.buf, "data: "...)
+	w.buf = append(w.buf, data...)
+	w.buf = append(w.buf, "\n\n"...)
+	if _, err := w.w.Write(w.buf); err != nil {
+		return err
+	}
+	return w.rc.Flush()
+}
+
 // WriteComment writes an SSE comment line (typically for keepalives) and flushes.
 func (w *Writer) WriteComment(comment string) error {
 	w.ensureHeaders()

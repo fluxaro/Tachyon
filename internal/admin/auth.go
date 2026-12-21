@@ -77,11 +77,21 @@ func extractIP(remoteAddr string) string {
 
 // authMiddleware enforces per-IP rate limiting (60 req/min) and constant-time
 // bearer token authentication against bootstrapToken.
-func authMiddleware(token string, rl *ipRateLimiter, logger *slog.Logger) func(http.Handler) http.Handler {
+func authMiddleware(token string, oidc *OIDCHandler, rl *ipRateLimiter, logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if rl != nil && !rl.allow(r.RemoteAddr) {
 				writeError(w, http.StatusTooManyRequests, "rate_limit_error", "admin_rate_limited", "too many admin requests")
+				return
+			}
+
+			if strings.HasPrefix(r.URL.Path, "/admin/api/auth/oidc/") || r.URL.Path == "/admin/api/auth/logout" {
+				next.ServeHTTP(w, r)
+				return
+			}
+
+			if _, ok := oidc.verifySessionCookie(r); ok {
+				next.ServeHTTP(w, r)
 				return
 			}
 

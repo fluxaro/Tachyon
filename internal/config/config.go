@@ -17,17 +17,46 @@ const redactedValue = "***"
 
 // Config holds the full Tachyon gateway configuration.
 type Config struct {
-	Server    ServerConfig     `yaml:"server"`
-	Providers []ProviderConfig `yaml:"providers"`
-	Models    []ModelConfig    `yaml:"models"`
-	Redis     RedisConfig      `yaml:"redis"`
-	Postgres  PostgresConfig   `yaml:"postgres"`
-	Limits    LimitsConfig     `yaml:"limits"`
-	Privacy   PrivacyConfig    `yaml:"privacy"`
-	Cache     CacheConfig      `yaml:"cache"`
-	Telemetry TelemetryConfig  `yaml:"telemetry"`
-	Admin     AdminConfig      `yaml:"admin"`
-	Log       LogConfig        `yaml:"log"`
+	Server       ServerConfig       `yaml:"server"`
+	Providers    []ProviderConfig   `yaml:"providers"`
+	Models       []ModelConfig      `yaml:"models"`
+	Redis        RedisConfig        `yaml:"redis"`
+	Postgres     PostgresConfig     `yaml:"postgres"`
+	Limits       LimitsConfig       `yaml:"limits"`
+	Privacy      PrivacyConfig      `yaml:"privacy"`
+	Guardrails   GuardrailsConfig   `yaml:"guardrails"`
+	Cache        CacheConfig        `yaml:"cache"`
+	Telemetry    TelemetryConfig    `yaml:"telemetry"`
+	Alerts       AlertConfig        `yaml:"alerts"`
+	SmartRouting SmartRoutingConfig `yaml:"smart_routing"`
+	Admin        AdminConfig        `yaml:"admin"`
+	Log          LogConfig          `yaml:"log"`
+}
+
+// SmartRoutingConfig configures rule-based cost/complexity prompt routing.
+type SmartRoutingConfig struct {
+	Enabled bool               `yaml:"enabled"`
+	Rules   []SmartRoutingRule `yaml:"rules"`
+}
+
+// SmartRoutingRule matches a prompt by token bounds or regex and routes it to TargetModel.
+type SmartRoutingRule struct {
+	Name        string `yaml:"name"`
+	SourceModel string `yaml:"source_model"`
+	MaxTokens   int    `yaml:"max_tokens"`
+	MinTokens   int    `yaml:"min_tokens"`
+	Regex       string `yaml:"regex"`
+	TargetModel string `yaml:"target_model"`
+}
+
+// AlertConfig configures outbound webhook alerting for budget thresholds and
+// provider circuit breaker state transitions.
+type AlertConfig struct {
+	Enabled          bool   `yaml:"enabled"`
+	WebhookURL       string `yaml:"webhook_url"`
+	Format           string `yaml:"format"` // "json" (default), "slack", "discord"
+	BudgetThresholds []int  `yaml:"budget_thresholds"`
+	Secret           string `yaml:"secret"`
 }
 
 // ServerConfig configures the HTTP server.
@@ -106,6 +135,17 @@ type PrivacyConfig struct {
 	Detectors []string `yaml:"detectors"`
 }
 
+// GuardrailsConfig configures pre-upstream prompt-injection, keyword/pattern,
+// and external moderation policy checks.
+type GuardrailsConfig struct {
+	Enabled              bool     `yaml:"enabled"`
+	BlockPromptInjection bool     `yaml:"block_prompt_injection"`
+	BlockedKeywords      []string `yaml:"blocked_keywords"`
+	BlockedPatterns      []string `yaml:"blocked_patterns"`
+	ExternalWebhookURL   string   `yaml:"external_webhook_url"`
+	FailOpen             bool     `yaml:"fail_open"`
+}
+
 // CacheConfig configures L1 (Redis) and L2 (pgvector) caching.
 type CacheConfig struct {
 	L1Enabled        bool          `yaml:"l1_enabled"`
@@ -125,10 +165,22 @@ type TelemetryConfig struct {
 
 // AdminConfig configures the admin API and dashboard.
 type AdminConfig struct {
-	Enabled        bool   `yaml:"enabled"`
-	BootstrapToken string `yaml:"bootstrap_token"`
-	MetricsToken   string `yaml:"metrics_token"`
-	ChaosEnabled   bool   `yaml:"chaos_enabled"`
+	Enabled        bool       `yaml:"enabled"`
+	BootstrapToken string     `yaml:"bootstrap_token"`
+	MetricsToken   string     `yaml:"metrics_token"`
+	ChaosEnabled   bool       `yaml:"chaos_enabled"`
+	OIDC           OIDCConfig `yaml:"oidc"`
+}
+
+// OIDCConfig configures OIDC/SSO login for the Admin UI.
+type OIDCConfig struct {
+	Enabled      bool     `yaml:"enabled"`
+	IssuerURL    string   `yaml:"issuer_url"`
+	ClientID     string   `yaml:"client_id"`
+	ClientSecret string   `yaml:"client_secret"`
+	RedirectURL  string   `yaml:"redirect_url"`
+	AllowedUsers []string `yaml:"allowed_users"`
+	CookieSecret string   `yaml:"cookie_secret"`
 }
 
 // LogConfig configures structured logging.

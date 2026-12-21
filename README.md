@@ -136,6 +136,17 @@ Default detectors: `private_key`, `jwt`, `api_key`, `credit_card` (Luhn-checked)
 2. Open `http://localhost:8080/ui/`, sign in with `admin.bootstrap_token`, and open **Chaos**.
 3. Inject `error_500` (100%, `2m`) on your primary provider, then send a request in **Playground** — Tachyon fails over pre-first-byte and returns `X-Tachyon-Failovers: 1` from the secondary provider.
 
+## Provider Compatibility Matrix
+
+| Feature | OpenAI / DeepSeek / Ollama | Anthropic | Gemini |
+| --- | --- | --- | --- |
+| Streaming & non-streaming chat | Yes | Yes | Yes |
+| Parallel streaming `tool_calls` | Yes | Yes (`tool_use` / `input_json_delta`) | Yes (`functionCall`) |
+| `response_format` (`json_object` / `json_schema`) | Yes | Translated | Yes (`responseMimeType` / `responseSchema`) |
+| Vision / multimodal (`image_url` + `data:` base64) | Yes | Yes (`image` block) | Yes (`inlineData` / `fileData`) |
+| Embeddings (`/v1/embeddings`) | Yes | No | Yes |
+| Native `/v1/messages` ingress | Yes (translated) | Yes | Yes (translated) |
+
 ## Graceful Degradation Matrix
 
 | Missing Dependency | Behaviour |

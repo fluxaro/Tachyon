@@ -102,6 +102,20 @@ func (r *Redactor) Redact(text string) (string, *Mapping) {
 	return r.RedactWithMapping(text, m), m
 }
 
+// RedactStrings returns a copy of inputs with sensitive values redacted under
+// a single shared Mapping.
+func (r *Redactor) RedactStrings(inputs []string) ([]string, *Mapping) {
+	m := NewMapping()
+	if len(inputs) == 0 || r == nil {
+		return inputs, m
+	}
+	out := make([]string, len(inputs))
+	for i, in := range inputs {
+		out[i] = r.RedactWithMapping(in, m)
+	}
+	return out, m
+}
+
 // RedactWithMapping redacts text using an existing Mapping so identical secrets
 // across multiple strings receive identical placeholders.
 func (r *Redactor) RedactWithMapping(text string, m *Mapping) string {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/fluxaro/tachyon/internal/cache"
 	"github.com/fluxaro/tachyon/internal/privacy"
@@ -45,6 +46,9 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	if !pipe.reserve(w, r) {
 		return
 	}
+	if !pipe.checkGuardrails(w, r) {
+		return
+	}
 	pipe.redact(r.Context())
 	if pipe.lookupCache(w, r) {
 		return
@@ -67,6 +71,11 @@ func (s *Server) runNonStreamPipeline(w http.ResponseWriter, r *http.Request, pi
 	}
 
 	pipe.cacheWriteResponse(r.Context(), resp)
+	if pipe.hasPrincipal && pipe.principal.AuditEnabled {
+		if b, err := json.Marshal(resp); err == nil {
+			pipe.auditResponse = b
+		}
+	}
 	resp = privacy.RehydrateResponse(resp, pipe.mapping)
 	resp.Model = pipe.publicModel
 
@@ -98,6 +107,9 @@ func (s *Server) runNonStreamPipeline(w http.ResponseWriter, r *http.Request, pi
 	)
 
 	setSuccessHeaders(w, target.Provider.Name(), failovers)
+	if pipe.routedModel != "" && pipe.routedModel != pipe.publicModel {
+		w.Header().Set("X-Tachyon-Routed-Model", pipe.routedModel)
+	}
 	if pipe.cacheStatus != "" {
 		w.Header().Set(cache.HeaderCacheStatus, pipe.cacheStatus)
 	}
@@ -126,11 +138,15 @@ func (s *Server) runStreamPipeline(w http.ResponseWriter, r *http.Request, pipe 
 	pipe.ttftMs = int(meter.TTFT().Milliseconds())
 	pipe.upstreamDur += s.clock().Sub(upStart)
 	setSuccessHeaders(w, cs.target.Provider.Name(), cs.failovers)
+	if pipe.routedModel != "" && pipe.routedModel != pipe.publicModel {
+		w.Header().Set("X-Tachyon-Routed-Model", pipe.routedModel)
+	}
 	if pipe.cacheStatus != "" {
 		w.Header().Set(cache.HeaderCacheStatus, pipe.cacheStatus)
 	}
 	sw := stream.NewWriter(w)
 
+	var streamAudit strings.Builder
 	wrapped := pipe.wrapStreamForCache(r.Context(), cs.firstChunk, cs.stream)
 	for {
 		ch, err := wrapped.Recv()
@@ -158,6 +174,9 @@ func (s *Server) runStreamPipeline(w http.ResponseWriter, r *http.Request, pipe 
 
 		for _, c := range ch.Choices {
 			pipe.producedChars += len(c.Delta.Content)
+			if pipe.hasPrincipal && pipe.principal.AuditEnabled && c.Delta.Content != "" {
+				streamAudit.WriteString(c.Delta.Content)
+			}
 		}
 		if !clientIncludeUsage && len(ch.Choices) == 0 && ch.Usage != nil {
 			continue
@@ -171,6 +190,11 @@ func (s *Server) runStreamPipeline(w http.ResponseWriter, r *http.Request, pipe 
 		}
 	}
 
+	if pipe.hasPrincipal && pipe.principal.AuditEnabled && streamAudit.Len() > 0 {
+		if b, err := json.Marshal(map[string]any{"content": streamAudit.String()}); err == nil {
+			pipe.auditResponse = b
+		}
+	}
 	pipe.actualUsage = wrapped.Usage()
 	pipe.settle(r.Context())
 

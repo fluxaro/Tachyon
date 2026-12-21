@@ -62,10 +62,23 @@ export async function renderRequests(root: HTMLElement): Promise<Cleanup> {
     backdrop.addEventListener("click", (ev) => {
       if (ev.target === backdrop) close();
     });
+    const primary = res.rows[0];
+    const replayBtn = el("button", { class: "primary", type: "button" }, "Replay in Playground");
+    replayBtn.addEventListener("click", () => {
+      let promptText = "";
+      const ap = primary?.audit_prompt as { messages?: Array<{ role?: string; content?: unknown }> } | undefined;
+      if (ap?.messages && ap.messages.length > 0) {
+        const lastUser = [...ap.messages].reverse().find((m) => m.role === "user") ?? ap.messages[ap.messages.length - 1];
+        promptText = typeof lastUser.content === "string" ? lastUser.content : JSON.stringify(lastUser.content ?? "");
+      }
+      sessionStorage.setItem("tachyon_replay", JSON.stringify({ model: primary?.model ?? "", prompt: promptText }));
+      close();
+      location.hash = "#/playground";
+    });
     const drawer = el(
       "div",
       { class: "drawer stack" },
-      el("div", { class: "header-row" }, el("h2", null, `Request ${reqId}`), closeBtn),
+      el("div", { class: "header-row" }, el("h2", null, `Request ${reqId}`), el("div", { class: "row" }, replayBtn, closeBtn)),
       el("pre", { class: "stream-out" }, JSON.stringify(res.rows, null, 2))
     );
     backdrop.appendChild(drawer);
@@ -421,9 +434,22 @@ export async function renderLive(root: HTMLElement): Promise<Cleanup> {
 
 export async function renderPlayground(root: HTMLElement): Promise<Cleanup> {
   let ctrl: AbortController | null = null;
+  let defaultModel = "gpt-4o";
+  let defaultPrompt = "Hello from Tachyon Playground!";
+  const replayRaw = sessionStorage.getItem("tachyon_replay");
+  if (replayRaw) {
+    sessionStorage.removeItem("tachyon_replay");
+    try {
+      const parsed = JSON.parse(replayRaw) as { model?: string; prompt?: string };
+      if (parsed.model) defaultModel = parsed.model;
+      if (parsed.prompt) defaultPrompt = parsed.prompt;
+    } catch {
+      // ignore malformed replay state
+    }
+  }
   const keyIn = el("input", { type: "password", placeholder: "Virtual API key (tch-live-...)", style: "flex:1;min-width:240px" });
-  const modelIn = el("input", { placeholder: "Model alias", value: "gpt-4o" });
-  const promptIn = el("textarea", { placeholder: "Enter prompt..." }, "Hello from Tachyon Playground!");
+  const modelIn = el("input", { placeholder: "Model alias", value: defaultModel });
+  const promptIn = el("textarea", { placeholder: "Enter prompt..." }, defaultPrompt);
   const outPre = el("pre", { class: "stream-out" });
   const metaRow = el("div", { class: "row muted mono" }, "Ready");
   const sendBtn = el("button", { type: "submit", class: "primary" }, "Send");

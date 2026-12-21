@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -30,12 +31,15 @@ type Limiter interface {
 // Redactor defines the PII/secret redaction interface consumed by the gateway.
 type Redactor interface {
 	RedactMessages(msgs []provider.Message) ([]provider.Message, *privacy.Mapping)
+	RedactStrings(inputs []string) ([]string, *privacy.Mapping)
+	RedactWithMapping(text string, m *privacy.Mapping) string
 }
 
 type chatPipeline struct {
 	srv            *Server
 	req            *provider.ChatRequest
 	publicModel    string
+	routedModel    string
 	targets        []Target
 	principal      *auth.Principal
 	hasPrincipal   bool
@@ -60,6 +64,8 @@ type chatPipeline struct {
 	l2Eligible     bool
 	cacheStatus    string
 	cacheHit       string
+	auditPrompt    json.RawMessage
+	auditResponse  json.RawMessage
 }
 
 func newChatPipeline(srv *Server, req *provider.ChatRequest, r *http.Request) *chatPipeline {
@@ -76,6 +82,11 @@ func newChatPipeline(srv *Server, req *provider.ChatRequest, r *http.Request) *c
 func (p *chatPipeline) authorizeAndInject(w http.ResponseWriter, r *http.Request) bool {
 	_, span := telemetry.StartSpan(r.Context(), p.srv.tracer, "auth")
 	defer span.End()
+
+	if err := p.srv.applyPromptTemplate(r.Context(), p.req); err != nil {
+		WriteError(w, http.StatusBadRequest, ErrTypeInvalidRequest, "invalid_template", err.Error())
+		return false
+	}
 
 	pr, ok := PrincipalFromContext(r.Context())
 	if !ok {
@@ -99,7 +110,22 @@ func (p *chatPipeline) resolvePlan(w http.ResponseWriter) bool {
 		WriteError(w, http.StatusNotFound, ErrTypeInvalidRequest, "model_not_found", fmt.Sprintf("model %q not found", p.req.Model))
 		return false
 	}
-	targets, err := p.srv.router.Plan(p.req.Model)
+	planModel := p.req.Model
+	if p.srv.smartRouter != nil {
+		var lastUser string
+		for i := len(p.req.Messages) - 1; i >= 0; i-- {
+			if p.req.Messages[i].Role == "user" {
+				lastUser = p.req.Messages[i].Content.Text()
+				break
+			}
+		}
+		routed := p.srv.smartRouter.Route(planModel, limiter.CountPromptTokens(p.req), lastUser)
+		if routed != planModel {
+			planModel = routed
+			p.routedModel = routed
+		}
+	}
+	targets, err := p.srv.router.Plan(planModel)
 	if err != nil || len(targets) == 0 {
 		WriteError(w, http.StatusNotFound, ErrTypeInvalidRequest, "model_not_found", fmt.Sprintf("model %q not found", p.req.Model))
 		return false
@@ -134,6 +160,9 @@ func (p *chatPipeline) reserve(w http.ResponseWriter, r *http.Request) bool {
 	resv, denial, err := p.srv.limiter.Reserve(ctx, *p.principal, estTotal, estCost)
 	if denial != nil {
 		p.srv.metrics.RecordLimiterDenied(denial.Reason)
+		if denial.Reason == "budget" && p.srv.alerts != nil {
+			p.srv.alerts.NotifyBudgetExhausted(p.principal.KeyID, p.principal.BudgetMicroUSD)
+		}
 		writeRateLimitDenial(w, p.principal, denial)
 		return false
 	}
@@ -165,13 +194,29 @@ func writeRateLimitDenial(w http.ResponseWriter, pr *auth.Principal, d *limiter.
 	WriteError(w, http.StatusTooManyRequests, ErrTypeRateLimit, d.Code, d.Message)
 }
 
-func (p *chatPipeline) redact(ctx context.Context) {
-	if p.srv.redactor == nil {
-		return
+func (p *chatPipeline) checkGuardrails(w http.ResponseWriter, r *http.Request) bool {
+	if p.srv.guardrails == nil {
+		return true
 	}
-	_, span := telemetry.StartSpan(ctx, p.srv.tracer, "privacy")
-	defer span.End()
-	p.req.Messages, p.mapping = p.srv.redactor.RedactMessages(p.req.Messages)
+	res := p.srv.guardrails.CheckMessages(r.Context(), p.publicModel, p.req.Messages)
+	if !res.Allowed {
+		WriteError(w, http.StatusBadRequest, ErrTypeInvalidRequest, "content_policy_violation", res.Reason)
+		return false
+	}
+	return true
+}
+
+func (p *chatPipeline) redact(ctx context.Context) {
+	if p.srv.redactor != nil {
+		_, span := telemetry.StartSpan(ctx, p.srv.tracer, "privacy")
+		p.req.Messages, p.mapping = p.srv.redactor.RedactMessages(p.req.Messages)
+		span.End()
+	}
+	if p.hasPrincipal && p.principal.AuditEnabled {
+		if b, err := json.Marshal(p.req); err == nil {
+			p.auditPrompt = b
+		}
+	}
 }
 
 func (p *chatPipeline) settle(reqCtx context.Context) {
@@ -248,6 +293,9 @@ func (p *chatPipeline) settle(reqCtx context.Context) {
 		}
 		p.srv.metrics.ObserveRequest(p.publicModel, provName, p.status, "none", totalDur, time.Duration(p.ttftMs)*time.Millisecond, overhead, inTok, outTok, actualCost)
 		p.srv.syncBreakerMetrics()
+		if p.srv.alerts != nil && p.hasPrincipal {
+			p.srv.alerts.RecordSpend(p.principal.KeyID, actualCost, p.principal.BudgetMicroUSD)
+		}
 
 		if p.srv.telemetry != nil && p.actualTarget.Provider != nil {
 			keyID := ""
@@ -272,6 +320,8 @@ func (p *chatPipeline) settle(reqCtx context.Context) {
 				SpendMicroUSD:    actualCost,
 				Kind:             "primary",
 				OutputChars:      p.producedChars,
+				AuditPrompt:      p.auditPrompt,
+				AuditResponse:    p.auditResponse,
 			})
 		}
 	})

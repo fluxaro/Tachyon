@@ -40,6 +40,8 @@ export interface AdminRequestLog {
   cost_micro_usd: number;
   error?: string;
   kind: string;
+  audit_prompt?: unknown;
+  audit_response?: unknown;
 }
 
 export interface KeyDTO {

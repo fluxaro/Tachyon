@@ -4,6 +4,7 @@ package telemetry
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"time"
 
@@ -12,26 +13,28 @@ import (
 
 // Event represents a completed request telemetry record.
 type Event struct {
-	TS               time.Time `json:"ts"`
-	RequestID        string    `json:"request_id"`
-	KeyID            string    `json:"key_id,omitempty"`
-	Model            string    `json:"model"`
-	Provider         string    `json:"provider"`
-	UpstreamModel    string    `json:"upstream_model"`
-	Status           int       `json:"status"`
-	Cache            string    `json:"cache"`
-	Failovers        int       `json:"failovers"`
-	TTFTMs           int       `json:"ttft_ms"`
-	DurationMs       int       `json:"duration_ms"`
-	PromptTokens     int       `json:"prompt_tokens"`
-	CompletionTokens int       `json:"completion_tokens"`
-	CostMicroUSD     int64     `json:"cost_micro_usd"`
-	SpendMicroUSD    int64     `json:"spend_micro_usd"`
-	Error            string    `json:"error,omitempty"`
-	Kind             string    `json:"kind,omitempty"`
-	OutputChars      int       `json:"output_chars,omitempty"`
-	PrimaryProvider  string    `json:"primary_provider,omitempty"`
-	PrimaryModel     string    `json:"primary_model,omitempty"`
+	TS               time.Time       `json:"ts"`
+	RequestID        string          `json:"request_id"`
+	KeyID            string          `json:"key_id,omitempty"`
+	Model            string          `json:"model"`
+	Provider         string          `json:"provider"`
+	UpstreamModel    string          `json:"upstream_model"`
+	Status           int             `json:"status"`
+	Cache            string          `json:"cache"`
+	Failovers        int             `json:"failovers"`
+	TTFTMs           int             `json:"ttft_ms"`
+	DurationMs       int             `json:"duration_ms"`
+	PromptTokens     int             `json:"prompt_tokens"`
+	CompletionTokens int             `json:"completion_tokens"`
+	CostMicroUSD     int64           `json:"cost_micro_usd"`
+	SpendMicroUSD    int64           `json:"spend_micro_usd"`
+	Error            string          `json:"error,omitempty"`
+	Kind             string          `json:"kind,omitempty"`
+	OutputChars      int             `json:"output_chars,omitempty"`
+	PrimaryProvider  string          `json:"primary_provider,omitempty"`
+	PrimaryModel     string          `json:"primary_model,omitempty"`
+	AuditPrompt      json.RawMessage `json:"audit_prompt,omitempty"`
+	AuditResponse    json.RawMessage `json:"audit_response,omitempty"`
 }
 
 // BatchWriter persists batches of telemetry Events.
@@ -74,6 +77,8 @@ func (w *PGWriter) WriteBatch(ctx context.Context, events []Event) error {
 			OutputChars:      e.OutputChars,
 			PrimaryProvider:  e.PrimaryProvider,
 			PrimaryModel:     e.PrimaryModel,
+			AuditPrompt:      e.AuditPrompt,
+			AuditResponse:    e.AuditResponse,
 		}
 	}
 	return w.store.WriteLogBatch(ctx, rows)

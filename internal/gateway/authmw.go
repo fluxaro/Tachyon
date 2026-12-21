@@ -38,7 +38,14 @@ func AuthMiddleware(authN TokenVerifier) func(http.Handler) http.Handler {
 				return
 			}
 
-			p, err := authN.Verify(r.Context(), r.Header.Get("Authorization"))
+			authHeader := r.Header.Get("Authorization")
+			if authHeader == "" {
+				if xKey := strings.TrimSpace(r.Header.Get("x-api-key")); xKey != "" {
+					authHeader = "Bearer " + xKey
+				}
+			}
+
+			p, err := authN.Verify(r.Context(), authHeader)
 			if err != nil {
 				WriteError(w, http.StatusUnauthorized, ErrTypeAuthentication, "invalid_api_key", "invalid API key")
 				return

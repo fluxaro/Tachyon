@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -38,23 +39,25 @@ type LatencyPoint struct {
 
 // AdminRequestLog represents a single row from request_logs for admin queries.
 type AdminRequestLog struct {
-	ID               int64     `json:"id"`
-	TS               time.Time `json:"ts"`
-	RequestID        string    `json:"request_id"`
-	KeyID            string    `json:"key_id,omitempty"`
-	Model            string    `json:"model"`
-	Provider         string    `json:"provider"`
-	UpstreamModel    string    `json:"upstream_model"`
-	Status           int       `json:"status"`
-	Cache            string    `json:"cache"`
-	Failovers        int       `json:"failovers"`
-	TTFTMs           int       `json:"ttft_ms"`
-	DurationMs       int       `json:"duration_ms"`
-	PromptTokens     int       `json:"prompt_tokens"`
-	CompletionTokens int       `json:"completion_tokens"`
-	CostMicroUSD     int64     `json:"cost_micro_usd"`
-	Error            string    `json:"error,omitempty"`
-	Kind             string    `json:"kind"`
+	ID               int64           `json:"id"`
+	TS               time.Time       `json:"ts"`
+	RequestID        string          `json:"request_id"`
+	KeyID            string          `json:"key_id,omitempty"`
+	Model            string          `json:"model"`
+	Provider         string          `json:"provider"`
+	UpstreamModel    string          `json:"upstream_model"`
+	Status           int             `json:"status"`
+	Cache            string          `json:"cache"`
+	Failovers        int             `json:"failovers"`
+	TTFTMs           int             `json:"ttft_ms"`
+	DurationMs       int             `json:"duration_ms"`
+	PromptTokens     int             `json:"prompt_tokens"`
+	CompletionTokens int             `json:"completion_tokens"`
+	CostMicroUSD     int64           `json:"cost_micro_usd"`
+	Error            string          `json:"error,omitempty"`
+	Kind             string          `json:"kind"`
+	AuditPrompt      json.RawMessage `json:"audit_prompt,omitempty"`
+	AuditResponse    json.RawMessage `json:"audit_response,omitempty"`
 }
 
 // RequestFilter configures keyset-paginated request log queries.
@@ -82,6 +85,7 @@ type UpdateVirtualKeyPatch struct {
 	RPMLimit       *int
 	TPMLimit       *int
 	BudgetMicroUSD *int64
+	AuditEnabled   *bool
 	ExpiresAt      *time.Time
 	ClearExpiry    bool
 }
@@ -219,7 +223,8 @@ func (s *PGStore) ListRequests(ctx context.Context, f RequestFilter) ([]AdminReq
 	query := fmt.Sprintf(`
 		SELECT id, ts, request_id, COALESCE(key_id::text, ''), model, provider,
 		       upstream_model, status, cache, failovers, ttft_ms, duration_ms,
-		       prompt_tokens, completion_tokens, cost_micro_usd, error, kind
+		       prompt_tokens, completion_tokens, cost_micro_usd, error, kind,
+		       audit_prompt, audit_response
 		FROM request_logs
 		%s
 		ORDER BY id DESC
@@ -240,7 +245,8 @@ func (s *PGStore) GetRequestByID(ctx context.Context, requestID string) ([]Admin
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, ts, request_id, COALESCE(key_id::text, ''), model, provider,
 		       upstream_model, status, cache, failovers, ttft_ms, duration_ms,
-		       prompt_tokens, completion_tokens, cost_micro_usd, error, kind
+		       prompt_tokens, completion_tokens, cost_micro_usd, error, kind,
+		       audit_prompt, audit_response
 		FROM request_logs
 		WHERE request_id = $1
 		ORDER BY id ASC
@@ -264,6 +270,7 @@ func scanRequestLogRows(rows pgx.Rows) ([]AdminRequestLog, error) {
 	var out []AdminRequestLog
 	for rows.Next() {
 		var r AdminRequestLog
+		var ap, ar []byte
 		if err := rows.Scan(
 			&r.ID,
 			&r.TS,
@@ -282,8 +289,16 @@ func scanRequestLogRows(rows pgx.Rows) ([]AdminRequestLog, error) {
 			&r.CostMicroUSD,
 			&r.Error,
 			&r.Kind,
+			&ap,
+			&ar,
 		); err != nil {
 			return nil, fmt.Errorf("store: scan request_log: %w", err)
+		}
+		if len(ap) > 0 {
+			r.AuditPrompt = json.RawMessage(ap)
+		}
+		if len(ar) > 0 {
+			r.AuditResponse = json.RawMessage(ar)
 		}
 		out = append(out, r)
 	}
@@ -383,6 +398,9 @@ func (s *PGStore) UpdateVirtualKey(ctx context.Context, p UpdateVirtualKeyPatch)
 	if p.BudgetMicroUSD != nil {
 		sets = append(sets, "budget_micro_usd = "+addArg(*p.BudgetMicroUSD))
 	}
+	if p.AuditEnabled != nil {
+		sets = append(sets, "audit_enabled = "+addArg(*p.AuditEnabled))
+	}
 	if p.ClearExpiry {
 		sets = append(sets, "expires_at = NULL")
 	} else if p.ExpiresAt != nil {
@@ -400,14 +418,14 @@ func (s *PGStore) UpdateVirtualKey(ctx context.Context, p UpdateVirtualKeyPatch)
 		WHERE id = %s::uuid
 		RETURNING id::text, name, key_prefix, key_hash, allowed_models,
 		          rpm_limit, tpm_limit, budget_micro_usd, spent_micro_usd,
-		          system_prompt, cache_namespace, expires_at, revoked_at, created_at, metadata
+		          system_prompt, cache_namespace, audit_enabled, expires_at, revoked_at, created_at, metadata
 	`, strings.Join(sets, ", "), idPh)
 
 	var k VirtualKey
 	err := s.pool.QueryRow(ctx, query, args...).Scan(
 		&k.ID, &k.Name, &k.KeyPrefix, &k.KeyHash, &k.AllowedModels,
 		&k.RPMLimit, &k.TPMLimit, &k.BudgetMicroUSD, &k.SpentMicroUSD,
-		&k.SystemPrompt, &k.CacheNamespace, &k.ExpiresAt, &k.RevokedAt, &k.CreatedAt, &k.Metadata,
+		&k.SystemPrompt, &k.CacheNamespace, &k.AuditEnabled, &k.ExpiresAt, &k.RevokedAt, &k.CreatedAt, &k.Metadata,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

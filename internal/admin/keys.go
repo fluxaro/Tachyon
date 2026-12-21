@@ -35,6 +35,7 @@ type keyDTO struct {
 	BudgetMicroUSD int64           `json:"budget_micro_usd"`
 	SpentMicroUSD  int64           `json:"spent_micro_usd"`
 	CacheNamespace string          `json:"cache_namespace,omitempty"`
+	AuditEnabled   bool            `json:"audit_enabled"`
 	ExpiresAt      *time.Time      `json:"expires_at,omitempty"`
 	RevokedAt      *time.Time      `json:"revoked_at,omitempty"`
 	CreatedAt      time.Time       `json:"created_at"`
@@ -56,6 +57,7 @@ func toKeyDTO(k store.VirtualKey) keyDTO {
 		BudgetMicroUSD: k.BudgetMicroUSD,
 		SpentMicroUSD:  k.SpentMicroUSD,
 		CacheNamespace: k.CacheNamespace,
+		AuditEnabled:   k.AuditEnabled,
 		ExpiresAt:      k.ExpiresAt,
 		RevokedAt:      k.RevokedAt,
 		CreatedAt:      k.CreatedAt,
@@ -71,6 +73,7 @@ type createKeyRequest struct {
 	BudgetMicroUSD int64           `json:"budget_micro_usd"`
 	SystemPrompt   string          `json:"system_prompt,omitempty"`
 	CacheNamespace string          `json:"cache_namespace,omitempty"`
+	AuditEnabled   bool            `json:"audit_enabled,omitempty"`
 	ExpiresIn      string          `json:"expires_in,omitempty"`
 	ExpiresAt      *time.Time      `json:"expires_at,omitempty"`
 	Metadata       json.RawMessage `json:"metadata,omitempty"`
@@ -86,6 +89,7 @@ type patchKeyRequest struct {
 	RPMLimit       *int       `json:"rpm_limit,omitempty"`
 	TPMLimit       *int       `json:"tpm_limit,omitempty"`
 	BudgetMicroUSD *int64     `json:"budget_micro_usd,omitempty"`
+	AuditEnabled   *bool      `json:"audit_enabled,omitempty"`
 	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
 	ClearExpiry    bool       `json:"clear_expiry,omitempty"`
 }
@@ -156,6 +160,7 @@ func (h *Handler) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 		BudgetMicroUSD: req.BudgetMicroUSD,
 		SystemPrompt:   req.SystemPrompt,
 		CacheNamespace: req.CacheNamespace,
+		AuditEnabled:   req.AuditEnabled,
 		ExpiresAt:      expiresAt,
 		Metadata:       req.Metadata,
 	}
@@ -229,6 +234,7 @@ func (h *Handler) handlePatchKey(w http.ResponseWriter, r *http.Request) {
 		RPMLimit:       req.RPMLimit,
 		TPMLimit:       req.TPMLimit,
 		BudgetMicroUSD: req.BudgetMicroUSD,
+		AuditEnabled:   req.AuditEnabled,
 		ExpiresAt:      req.ExpiresAt,
 		ClearExpiry:    req.ClearExpiry,
 	})
