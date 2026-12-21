@@ -73,8 +73,8 @@ type BatchQueue struct {
 }
 
 // NewBatchQueue creates a BatchQueue with a single background worker.
-func NewBatchQueue(srv *Server) *BatchQueue {
-	ctx, cancel := context.WithCancel(context.Background())
+func NewBatchQueue(parentCtx context.Context, srv *Server) *BatchQueue {
+	ctx, cancel := context.WithCancel(parentCtx)
 	q := &BatchQueue{
 		jobs:   make(map[string]*BatchJob),
 		ch:     make(chan *BatchJob, 64),
@@ -82,11 +82,11 @@ func NewBatchQueue(srv *Server) *BatchQueue {
 		cancel: cancel,
 	}
 	q.wg.Add(1)
-	go q.worker(srv)
+	go q.worker(ctx, srv)
 	return q
 }
 
-func (q *BatchQueue) worker(srv *Server) {
+func (q *BatchQueue) worker(ctx context.Context, srv *Server) {
 	defer q.wg.Done()
 	for {
 		select {
@@ -94,15 +94,15 @@ func (q *BatchQueue) worker(srv *Server) {
 			if !ok {
 				return
 			}
-			q.executeJob(srv, job)
-		case <-q.ctx.Done():
+			q.executeJob(ctx, srv, job)
+		case <-ctx.Done():
 			return
 		}
 	}
 }
 
-func (q *BatchQueue) executeJob(srv *Server, job *BatchJob) {
-	jobCtx, cancel := context.WithCancel(q.ctx)
+func (q *BatchQueue) executeJob(ctx context.Context, srv *Server, job *BatchJob) {
+	jobCtx, cancel := context.WithCancel(ctx)
 	q.mu.Lock()
 	if job.Status == "cancelled" {
 		q.mu.Unlock()

@@ -44,6 +44,7 @@ type ReadinessCheck struct {
 
 // Deps holds dependencies required by the gateway Server.
 type Deps struct {
+	GatewayCtx      context.Context
 	Logger          *slog.Logger
 	ReadinessChecks []ReadinessCheck
 	Clock           func() time.Time
@@ -148,7 +149,11 @@ func NewServer(deps Deps, cfg config.ServerConfig) *Server {
 	}
 
 	if deps.EnableBatches {
-		s.batches = NewBatchQueue(s)
+		bctx := deps.GatewayCtx
+		if bctx == nil {
+			bctx = context.Background()
+		}
+		s.batches = NewBatchQueue(bctx, s)
 	}
 
 	if s.metrics != nil && len(s.models) > 0 {

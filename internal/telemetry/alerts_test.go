@@ -30,7 +30,7 @@ func TestAlertDispatcherBudgetAndBreaker(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	d := NewAlertDispatcher(AlertOptions{
+	d := NewAlertDispatcher(context.Background(), AlertOptions{
 		WebhookURL:       srv.URL,
 		Format:           "json",
 		BudgetThresholds: []int{80, 100},

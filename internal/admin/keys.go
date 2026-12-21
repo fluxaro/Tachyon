@@ -36,6 +36,7 @@ type keyDTO struct {
 	SpentMicroUSD  int64           `json:"spent_micro_usd"`
 	CacheNamespace string          `json:"cache_namespace,omitempty"`
 	AuditEnabled   bool            `json:"audit_enabled"`
+	TeamID         string          `json:"team_id,omitempty"`
 	ExpiresAt      *time.Time      `json:"expires_at,omitempty"`
 	RevokedAt      *time.Time      `json:"revoked_at,omitempty"`
 	CreatedAt      time.Time       `json:"created_at"`
@@ -58,6 +59,7 @@ func toKeyDTO(k store.VirtualKey) keyDTO {
 		SpentMicroUSD:  k.SpentMicroUSD,
 		CacheNamespace: k.CacheNamespace,
 		AuditEnabled:   k.AuditEnabled,
+		TeamID:         k.TeamID,
 		ExpiresAt:      k.ExpiresAt,
 		RevokedAt:      k.RevokedAt,
 		CreatedAt:      k.CreatedAt,
@@ -74,6 +76,7 @@ type createKeyRequest struct {
 	SystemPrompt   string          `json:"system_prompt,omitempty"`
 	CacheNamespace string          `json:"cache_namespace,omitempty"`
 	AuditEnabled   bool            `json:"audit_enabled,omitempty"`
+	TeamID         string          `json:"team_id,omitempty"`
 	ExpiresIn      string          `json:"expires_in,omitempty"`
 	ExpiresAt      *time.Time      `json:"expires_at,omitempty"`
 	Metadata       json.RawMessage `json:"metadata,omitempty"`
@@ -104,8 +107,12 @@ func (h *Handler) handleListKeys(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "server_error", "list_keys_failed", "failed to list virtual keys")
 		return
 	}
+	teamFilter := strings.TrimSpace(r.URL.Query().Get("team_id"))
 	out := make([]keyDTO, 0, len(keys))
 	for _, k := range keys {
+		if teamFilter != "" && k.TeamID != teamFilter {
+			continue
+		}
 		out = append(out, toKeyDTO(k))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"keys": out})
@@ -161,6 +168,7 @@ func (h *Handler) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 		SystemPrompt:   req.SystemPrompt,
 		CacheNamespace: req.CacheNamespace,
 		AuditEnabled:   req.AuditEnabled,
+		TeamID:         strings.TrimSpace(req.TeamID),
 		ExpiresAt:      expiresAt,
 		Metadata:       req.Metadata,
 	}

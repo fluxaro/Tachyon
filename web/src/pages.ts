@@ -69,7 +69,9 @@ export async function renderRequests(root: HTMLElement): Promise<Cleanup> {
       const ap = primary?.audit_prompt as { messages?: Array<{ role?: string; content?: unknown }> } | undefined;
       if (ap?.messages && ap.messages.length > 0) {
         const lastUser = [...ap.messages].reverse().find((m) => m.role === "user") ?? ap.messages[ap.messages.length - 1];
-        promptText = typeof lastUser.content === "string" ? lastUser.content : JSON.stringify(lastUser.content ?? "");
+        if (lastUser) {
+          promptText = typeof lastUser.content === "string" ? lastUser.content : JSON.stringify(lastUser.content ?? "");
+        }
       }
       sessionStorage.setItem("tachyon_replay", JSON.stringify({ model: primary?.model ?? "", prompt: promptText }));
       close();

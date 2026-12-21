@@ -223,9 +223,15 @@ func serveWithContext(ctx context.Context, cfgPath string, readyAddrCh chan<- st
 	}
 	var keyStore admin.KeyStore
 	var statsStore admin.StatsStore
+	var teamStore admin.TeamStore
+	var templateStore admin.TemplateStore
+	var templateResolver gateway.TemplateResolver
 	if pgStore != nil {
 		keyStore = pgStore
 		statsStore = pgStore
+		teamStore = pgStore
+		templateStore = pgStore
+		templateResolver = pgStore
 	}
 	adminHandler := admin.NewHandler(admin.Deps{
 		Enabled:        cfg.Admin.Enabled,
@@ -239,6 +245,9 @@ func serveWithContext(ctx context.Context, cfgPath string, readyAddrCh chan<- st
 		Config:         &reloaderConfigAdapter{rel: reloader},
 		Live:           liveHub,
 		Chaos:          chaosReg,
+		Teams:          teamStore,
+		Templates:      templateStore,
+		OIDC:           cfg.Admin.OIDC,
 	})
 	uiHandler := admin.StaticHandler(web.FS())
 
@@ -271,16 +280,41 @@ func serveWithContext(ctx context.Context, cfgPath string, readyAddrCh chan<- st
 		tokenVerifier = authenticator
 	}
 
-	srv := gateway.NewServer(gateway.Deps{
+	var alerts *telemetry.AlertDispatcher
+	if cfg.Alerts.Enabled && cfg.Alerts.WebhookURL != "" {
+		alerts = telemetry.NewAlertDispatcher(ctx, telemetry.AlertOptions{
+			WebhookURL:       cfg.Alerts.WebhookURL,
+			Format:           cfg.Alerts.Format,
+			BudgetThresholds: cfg.Alerts.BudgetThresholds,
+			Secret:           cfg.Alerts.Secret,
+			Logger:           logger,
+		})
+	}
+	smartRouter, err := router.NewSmartRouter(cfg.SmartRouting)
+	if err != nil {
+		return fmt.Errorf("smart routing: %w", err)
+	}
+	guardrails, err := privacy.NewGuardrails(cfg.Guardrails)
+	if err != nil {
+		return fmt.Errorf("guardrails: %w", err)
+	}
+
+	srv := gateway.NewServer(gateway.Deps{ //nolint:contextcheck // GatewayCtx passed via Deps to preserve constructor signature
+		GatewayCtx:      ctx,
 		Logger:          logger,
 		ReadinessChecks: checks,
 		Router:          gateway.NewRouterAdapter(r),
+		SmartRouter:     smartRouter,
 		Models:          r.Models(),
 		Breakers:        bs,
 		Auth:            tokenVerifier,
 		Limiter:         lim,
 		Redactor:        redactor,
+		Guardrails:      guardrails,
 		Telemetry:       telPipe,
+		Alerts:          alerts,
+		Templates:       templateResolver,
+		EnableBatches:   true,
 		Metrics:         promMetrics,
 		TracerProvider:  tp,
 		MetricsToken:    cfg.Admin.MetricsToken,
@@ -324,6 +358,9 @@ func serveWithContext(ctx context.Context, cfgPath string, readyAddrCh chan<- st
 
 	if l2 != nil {
 		_ = l2.Close(sdCtx)
+	}
+	if alerts != nil {
+		_ = alerts.Shutdown(sdCtx)
 	}
 	liveHub.Close()
 	_ = telPipe.Close(sdCtx)

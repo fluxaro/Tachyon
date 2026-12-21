@@ -435,6 +435,15 @@ func (c *Config) Redacted() *Config {
 	if cp.Admin.MetricsToken != "" {
 		cp.Admin.MetricsToken = redactedValue
 	}
+	if cp.Alerts.Secret != "" {
+		cp.Alerts.Secret = redactedValue
+	}
+	if cp.Admin.OIDC.ClientSecret != "" {
+		cp.Admin.OIDC.ClientSecret = redactedValue
+	}
+	if cp.Admin.OIDC.CookieSecret != "" {
+		cp.Admin.OIDC.CookieSecret = redactedValue
+	}
 
 	return &cp
 }

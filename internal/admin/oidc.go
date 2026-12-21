@@ -90,11 +90,12 @@ func (o *OIDCHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var stateBytes [16]byte
 	_, _ = rand.Read(stateBytes[:])
 	state := hex.EncodeToString(stateBytes[:])
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure is conditional on HTTPS so local HTTP dev works
 		Name:     oidcStateCookie,
 		Value:    state,
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   isHTTPS(r),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   300,
 	})
@@ -168,11 +169,12 @@ func (o *OIDCHandler) handleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	exp := o.clock().Add(24 * time.Hour).Unix()
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure is conditional on HTTPS so local HTTP dev works
 		Name:     oidcSessionCookie,
 		Value:    o.signSession(email, exp),
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   isHTTPS(r),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   86400,
 	})
@@ -261,13 +263,19 @@ func (o *OIDCHandler) verifySessionCookie(r *http.Request) (string, bool) {
 	return fields[0], true
 }
 
-func (o *OIDCHandler) handleLogout(w http.ResponseWriter, _ *http.Request) {
-	http.SetCookie(w, &http.Cookie{
+func (o *OIDCHandler) handleLogout(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure is conditional on HTTPS so local HTTP dev works
 		Name:     oidcSessionCookie,
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   isHTTPS(r),
+		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "logged_out"})
+}
+
+func isHTTPS(r *http.Request) bool {
+	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }

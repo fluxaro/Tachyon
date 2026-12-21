@@ -65,7 +65,7 @@ type AlertDispatcher struct {
 
 // NewAlertDispatcher creates and starts an AlertDispatcher. Call Shutdown to
 // drain queued alerts and stop the background worker.
-func NewAlertDispatcher(opts AlertOptions) *AlertDispatcher {
+func NewAlertDispatcher(ctx context.Context, opts AlertOptions) *AlertDispatcher {
 	qSize := opts.QueueSize
 	if qSize <= 0 {
 		qSize = 256
@@ -93,7 +93,7 @@ func NewAlertDispatcher(opts AlertOptions) *AlertDispatcher {
 		format = "json"
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(ctx)
 	d := &AlertDispatcher{
 		webhookURL:    opts.WebhookURL,
 		format:        format,
@@ -185,16 +185,17 @@ func (d *AlertDispatcher) NotifyBreakerState(provider string, state, trips int) 
 	}
 	d.mu.Lock()
 	prev, seen := d.breakerStates[provider]
-	if !seen {
+	switch {
+	case !seen:
 		d.breakerStates[provider] = state
 		if state != 1 {
 			d.mu.Unlock()
 			return
 		}
-	} else if prev == state {
+	case prev == state:
 		d.mu.Unlock()
 		return
-	} else {
+	default:
 		d.breakerStates[provider] = state
 	}
 	d.mu.Unlock()
@@ -253,7 +254,7 @@ func (d *AlertDispatcher) run(ctx context.Context) {
 					if !ok {
 						return
 					}
-					d.deliver(context.Background(), ev)
+					d.deliver(context.WithoutCancel(ctx), ev)
 				default:
 					return
 				}

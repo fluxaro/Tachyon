@@ -1,4 +1,4 @@
-import { apiFetch, clearToken, getToken, setAuthHandlers, setToken, type ProvidersResponse } from "./api";
+import { apiFetch, clearToken, setAuthHandlers, setToken, type ProvidersResponse } from "./api";
 import { clear, el } from "./dom";
 import {
   renderChaos,
@@ -53,14 +53,15 @@ function renderLogin(): void {
 
   const tokIn = el("input", { type: "password", placeholder: "Admin bootstrap token", required: true });
   const errEl = el("div", { class: "muted" });
+  const ssoLink = el("a", { href: "/admin/api/auth/oidc/login", class: "btn" }, "Sign in with SSO (OIDC)");
   const form = el(
     "form",
     { class: "card stack login-box" },
     el("h1", null, "Tachyon Admin"),
-    el("p", { class: "muted" }, "Enter admin bootstrap token (stored in sessionStorage only)."),
+    el("p", { class: "muted" }, "Enter admin bootstrap token or sign in with OIDC."),
     tokIn,
     errEl,
-    el("button", { type: "submit", class: "primary" }, "Sign in")
+    el("div", { class: "row" }, el("button", { type: "submit", class: "primary" }, "Sign in"), ssoLink)
   );
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -79,15 +80,11 @@ function renderLogin(): void {
 }
 
 async function renderShell(): Promise<void> {
-  if (!getToken()) {
-    renderLogin();
-    return;
-  }
-
   try {
     const prov = await apiFetch<ProvidersResponse>("/admin/api/providers");
     chaosVisible = prov.chaos_enabled;
   } catch {
+    renderLogin();
     return;
   }
 
@@ -110,7 +107,7 @@ async function renderShell(): Promise<void> {
   const logoutBtn = el("button", { type: "button" }, "Sign out");
   logoutBtn.addEventListener("click", () => {
     clearToken();
-    renderLogin();
+    void fetch("/admin/api/auth/logout", { method: "POST" }).finally(() => renderLogin());
   });
 
   const main = el("main", { class: "main" }, el("div", { class: "muted" }, "Loading..."));

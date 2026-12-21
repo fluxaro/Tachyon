@@ -270,11 +270,12 @@ func convertAnthropicIngressMessage(m anthropicIngressMsg) ([]provider.Message, 
 
 	if len(parts) > 0 || len(toolCalls) > 0 {
 		msg := provider.Message{Role: m.Role, ToolCalls: toolCalls}
-		if len(parts) == 1 && parts[0].Type == "text" {
+		switch {
+		case len(parts) == 1 && parts[0].Type == "text":
 			msg.Content = provider.NewTextContent(parts[0].Text)
-		} else if len(parts) > 0 {
+		case len(parts) > 0:
 			msg.Content = provider.NewPartsContent(parts...)
-		} else {
+		default:
 			msg.Content = provider.NewTextContent("")
 		}
 		out = append(out, msg)

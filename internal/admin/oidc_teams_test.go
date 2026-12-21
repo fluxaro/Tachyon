@@ -66,7 +66,7 @@ func TestOIDCLoginCallbackAndTeams(t *testing.T) {
 
 	// 1. Login redirects to IdP and sets state cookie.
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/admin/api/auth/oidc/login", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/admin/api/auth/oidc/login", nil)
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusFound {
 		t.Fatalf("login status = %d, want 302", rec.Code)
@@ -83,7 +83,7 @@ func TestOIDCLoginCallbackAndTeams(t *testing.T) {
 
 	// 2. Callback exchanges code and sets session cookie.
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/admin/api/auth/oidc/callback?code=abc&state="+stateCookie.Value, nil)
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/admin/api/auth/oidc/callback?code=abc&state="+stateCookie.Value, nil)
 	req.AddCookie(stateCookie)
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusFound {
@@ -101,7 +101,7 @@ func TestOIDCLoginCallbackAndTeams(t *testing.T) {
 
 	// 3. Create and list teams using OIDC session cookie (no bootstrap token).
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/admin/api/teams", strings.NewReader(`{"name":"Platform","budget_micro_usd":5000000}`))
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/admin/api/teams", strings.NewReader(`{"name":"Platform","budget_micro_usd":5000000}`))
 	req.AddCookie(sessCookie)
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusCreated {
@@ -109,7 +109,7 @@ func TestOIDCLoginCallbackAndTeams(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/admin/api/teams", nil)
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/admin/api/teams", nil)
 	req.AddCookie(sessCookie)
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Platform") {

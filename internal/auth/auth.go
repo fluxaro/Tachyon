@@ -40,6 +40,7 @@ type Principal struct {
 	SystemPrompt   string
 	CacheNamespace string
 	AuditEnabled   bool
+	TeamID         string
 	ExpiresAt      *time.Time
 	Metadata       map[string]any
 }
@@ -138,6 +139,7 @@ func (a *Authenticator) Verify(ctx context.Context, authHeader string) (*Princip
 		SystemPrompt:   vk.SystemPrompt,
 		CacheNamespace: vk.CacheNamespace,
 		AuditEnabled:   vk.AuditEnabled,
+		TeamID:         vk.TeamID,
 		ExpiresAt:      vk.ExpiresAt,
 		Metadata:       meta,
 	}, nil
