@@ -11,7 +11,7 @@
     "smoke": "node scripts/smoke.mjs"
   },
   "devDependencies": {
-    "typescript": "^5.8.0",
+    "typescript": "^7.1.2",
     "vite": "^6.2.0"
   }
 }
