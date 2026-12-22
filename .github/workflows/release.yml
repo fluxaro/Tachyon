@@ -36,7 +36,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - name: Build Admin UI
         run: cd web && npm ci && npm run build
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Build binary
