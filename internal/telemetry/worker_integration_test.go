@@ -24,7 +24,7 @@ func TestTelemetryCopyFromIntegration(t *testing.T) {
 		postgres.WithUsername("tachyon"),
 		postgres.WithPassword("tachyon"),
 		testcontainers.WithWaitStrategy(
-			wait.ForLog("database system is ready to accept connections").WithOccurrence(2).WithStartupTimeout(30*time.Second),
+			wait.ForLog("database system is ready to accept connections").WithOccurrence(2).WithStartupTimeout(90*time.Second),
 		),
 	)
 	if err != nil {

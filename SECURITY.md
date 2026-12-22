@@ -16,7 +16,7 @@ Tachyon sits between untrusted/multi-tenant API clients and upstream LLM provide
 
 ## Reporting a Vulnerability
 
-Please report security issues privately to the repository maintainers rather than opening a public issue. Include reproduction steps, affected versions, and impact.
+Please report security issues privately via [GitHub Security Advisories](https://github.com/fluxaro/Tachyon/security/advisories/new) rather than opening a public issue. Include reproduction steps, affected versions, and impact.
 
 ## Production Hardening Checklist
 

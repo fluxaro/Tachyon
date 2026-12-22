@@ -68,7 +68,7 @@ privacy:
   detectors:
     - email
     - phone
-    - ssn
+    - us_ssn
     - api_key
 
 cache:
@@ -86,7 +86,7 @@ telemetry:
 
 admin:
   enabled: true
-  bootstrap_token: "${TACHYON_ADMIN_TOKEN:-dev-admin-token}"
+  bootstrap_token: "${ADMIN_BOOTSTRAP_TOKEN:-change-me-dev-admin-token}"
 
 log:
   level: info

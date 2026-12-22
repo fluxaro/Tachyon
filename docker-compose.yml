@@ -30,7 +30,7 @@ services:
       context: .
     command: ["migrate", "up", "-config", "/etc/tachyon/tachyon.yaml"]
     env_file:
-      - .env.example
+      - .env
     volumes:
       - ./tachyon.yaml:/etc/tachyon/tachyon.yaml:ro
     depends_on:
@@ -44,7 +44,7 @@ services:
     ports:
       - "8080:8080"
     env_file:
-      - .env.example
+      - .env
     read_only: true
     tmpfs:
       - /tmp

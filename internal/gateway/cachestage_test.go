@@ -395,7 +395,9 @@ func TestCacheStageStreamTeeFirstTokenLatency(t *testing.T) {
 	medTee := measure(srvWithTee, 25)
 	overhead := medTee - medBase
 	t.Logf("median first-token latency: base=%v tee=%v overhead=%v", medBase, medTee, overhead)
-	assert.Less(t, overhead, 1*time.Millisecond)
+	// Allow headroom for -race instrumentation and CI scheduler jitter; buffering
+	// the stream would add tens of milliseconds or more.
+	assert.Less(t, overhead, 5*time.Millisecond)
 }
 
 type staticTestRouter struct {
